@@ -7,6 +7,7 @@ import openpyxl
 import datetime
 
 from app.database import get_db
+from app.templates_config import format_emp_code
 from app.models.employee import (
     Employee,
     EmployeeProfile,
@@ -21,13 +22,14 @@ from app.dependencies import (
     RoleChecker,
     get_password_hash,
 )
+from app.utils.password_policy import validate_password_strength
 from app.schemas.employee import (
     EmployeeCreate,
     EmployeeUpdate,
     EmployeeOut,
     AdminPasswordReset,
 )
-from app.routers.employees import resolve_dept_and_desig
+from app.routers.employees import resolve_dept_and_desig, deactivate_employee_account, reactivate_employee_account
 from app.services.storage import get_storage_provider
 from app.config import settings
 from app.services.email_service import (
@@ -40,6 +42,12 @@ from app.utils.permissions import (
     assert_can_manage_employee,
     assert_can_assign_role,
     get_role_rank,
+    resolve_assigned_hr,
+    validate_reporting_assignment,
+    validate_hr_assignment,
+    clear_subordinate_assignments,
+    can_access_subordinate,
+    apply_subordinate_scope_filter,
 )
 
 
@@ -49,17 +57,31 @@ allow_hr_admin = RoleChecker(["super_admin", "admin", "hr", "hr_admin"])
 allow_managers = RoleChecker(["super_admin", "admin", "hr", "hr_admin", "manager"])
 
 
-def _format_employee_out(emp: Employee) -> EmployeeOut:
+def _format_employee_out(emp: Employee, db: Optional[Session] = None, mask_sensitive: bool = False) -> EmployeeOut:
+    is_top_admin = (emp.role or "").strip().lower() in ("super_admin", "admin")
+    hr_user = None if is_top_admin else (resolve_assigned_hr(db, emp) if db is not None else emp.assigned_hr)
     return EmployeeOut(
         id=emp.id,
+        employee_code=format_emp_code(emp),
         name=emp.name,
         email=emp.email,
+        personal_email=emp.personal_email,
+        company_email=emp.company_email,
         role=emp.role,
+        zone_id=emp.zone_id,
+        hr_zone_scope=emp.hr_zone_scope,
+        reporting_manager_id=None if is_top_admin else emp.reporting_manager_id,
+        reporting_manager_name=None if is_top_admin else (emp.reporting_manager.name if emp.reporting_manager else None),
+        reporting_manager_role=None if is_top_admin else (emp.reporting_manager.role if emp.reporting_manager else None),
+        assigned_hr_id=None if is_top_admin else (hr_user.id if hr_user else emp.assigned_hr_id),
+        assigned_hr_name=None if is_top_admin else (hr_user.name if hr_user else None),
+        assigned_hr_email=None if is_top_admin else ((hr_user.company_email or hr_user.email) if hr_user else None),
         department_id=emp.department_id,
         designation_id=emp.designation_id,
         department_name=emp.department.name if emp.department else None,
         designation_title=emp.designation.title if emp.designation else None,
         joining_date=emp.joining_date,
+        leaving_date=emp.leaving_date,
         is_active=emp.is_active,
         avatar_url=emp.avatar_url,
         phone_number=emp.phone_number,
@@ -70,23 +92,24 @@ def _format_employee_out(emp: Employee) -> EmployeeOut:
         country=emp.country,
         qualification=emp.qualification,
         experience=emp.experience,
-        aadhar_number=emp.aadhar_number,
-        pan_number=emp.pan_number,
-        uan_number=emp.uan_number,
-        bank_name=emp.bank_name,
-        account_number=emp.account_number,
-        ifsc_code=emp.ifsc_code,
+        aadhar_number=None if mask_sensitive else emp.aadhar_number,
+        pan_number=None if mask_sensitive else emp.pan_number,
+        uan_number=None if mask_sensitive else emp.uan_number,
+        bank_name=None if mask_sensitive else emp.bank_name,
+        account_number=None if mask_sensitive else emp.account_number,
+        ifsc_code=None if mask_sensitive else emp.ifsc_code,
         emergency_contact_name=emp.emergency_contact_name,
         emergency_contact=emp.emergency_contact,
         emergency_contact_relation=emp.emergency_contact_relation,
-        base_salary=emp.base_salary,
-        hra=emp.hra,
-        custom_allowances=emp.custom_allowances,
-        pf_deduction=emp.pf_deduction,
-        tax_deduction=emp.tax_deduction,
-        profile=emp.profile,
-        salary_structure=emp.salary_structure,
-        bank_account=emp.bank_account,
+        base_salary=0.0 if mask_sensitive else emp.base_salary,
+        hra=0.0 if mask_sensitive else emp.hra,
+        custom_allowances=0.0 if mask_sensitive else emp.custom_allowances,
+        pf_deduction=0.0 if mask_sensitive else emp.pf_deduction,
+        tax_deduction=0.0 if mask_sensitive else emp.tax_deduction,
+        is_geofence_exempt=emp.is_geofence_exempt,
+        profile=None if mask_sensitive else emp.profile,
+        salary_structure=None if mask_sensitive else emp.salary_structure,
+        bank_account=None if mask_sensitive else emp.bank_account,
     )
 
 
@@ -96,6 +119,9 @@ async def api_list_employees(
     q: Optional[str] = None,
     role: Optional[str] = None,
     department_id: Optional[int] = None,
+    manageable_only: bool = Query(False),
+    status: Optional[str] = Query("active"),
+    page: Optional[int] = Query(None, ge=1),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     response: Response = None,
@@ -106,16 +132,25 @@ async def api_list_employees(
     List all employees with optional search, role, and department filters.
     Managers are automatically scoped to their own department.
     """
+    eff_offset = (page - 1) * limit if page is not None else offset
     query = db.query(Employee)
 
-    # Manager Department Scoping
-    if current_user.role == "manager":
-        query = query.filter(
-            Employee.department_id == current_user.department_id,
-            Employee.role.notin_(["super_admin", "admin", "hr", "hr_admin"]),
-        )
+    status_clean = (status or "active").strip().lower()
+    if status_clean == "inactive":
+        query = query.filter(Employee.is_active == False)
+    elif status_clean != "all":
+        query = query.filter(Employee.is_active == True)
+
+    # Subordinate / Zone Scoping
+    if current_user.role in ["manager", "hr", "hr_admin"] and not manageable_only:
+        query = apply_subordinate_scope_filter(query, current_user, Employee)
     elif department_id:
         query = query.filter(Employee.department_id == department_id)
+
+    if manageable_only:
+        query = query.filter(Employee.id != current_user.id)
+        if current_user.role != "super_admin" and not getattr(current_user, "is_super_admin", False):
+            query = apply_subordinate_scope_filter(query, current_user, Employee)
 
     if q and q.strip():
         search_raw = q.strip()
@@ -158,9 +193,11 @@ async def api_list_employees(
     total_count = query.count()
     if response:
         response.headers["X-Total-Count"] = str(total_count)
+        response.headers["X-Has-Next"] = "true" if (eff_offset + limit) < total_count else "false"
 
-    employees = query.order_by(Employee.id.asc()).offset(offset).limit(limit).all()
-    return [_format_employee_out(emp) for emp in employees]
+    employees = query.order_by(Employee.id.asc()).offset(eff_offset).limit(limit).all()
+    mask = current_user.role == "manager"
+    return [_format_employee_out(emp, db=db, mask_sensitive=mask and emp.id != current_user.id) for emp in employees]
 
 
 @router.post("", response_model=EmployeeOut, status_code=status.HTTP_201_CREATED)
@@ -194,6 +231,10 @@ async def api_create_employee(
         payload.designation_title,
     )
 
+    pw_err = validate_password_strength(payload.password)
+    if pw_err:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=pw_err)
+
     new_employee = Employee(
         name=payload.name.strip(),
         email=clean_email,
@@ -203,6 +244,32 @@ async def api_create_employee(
         designation_id=desig_id,
         joining_date=payload.joining_date,
     )
+    if payload.zone_id:
+        new_employee.zone_id = payload.zone_id
+    if payload.hr_zone_scope:
+        new_employee.hr_zone_scope = payload.hr_zone_scope
+    if (payload.role or "employee").strip().lower() in ("super_admin", "admin"):
+        new_employee.reporting_manager_id = None
+        new_employee.assigned_hr_id = None
+    else:
+        if payload.reporting_manager_id:
+            valid_mgr_id, mgr_err = validate_reporting_assignment(
+                db, None, payload.reporting_manager_id, payload.role or "employee"
+            )
+            if mgr_err:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=mgr_err)
+            new_employee.reporting_manager_id = valid_mgr_id
+        if payload.assigned_hr_id:
+            valid_hr_id, hr_err = validate_hr_assignment(
+                db, None, payload.assigned_hr_id, payload.role or "employee"
+            )
+            if hr_err:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=hr_err)
+            new_employee.assigned_hr_id = valid_hr_id
+    if payload.company_email:
+        new_employee.company_email = payload.company_email.strip().lower()
+    if payload.personal_email:
+        new_employee.personal_email = payload.personal_email.strip().lower()
     db.add(new_employee)
     db.flush()
 
@@ -233,6 +300,8 @@ async def api_create_employee(
         profile_data["uan_number"] = payload.uan_number
     if payload.avatar_url:
         profile_data["avatar_url"] = payload.avatar_url
+    if payload.is_geofence_exempt is not None:
+        profile_data["is_geofence_exempt"] = payload.is_geofence_exempt
 
     profile = EmployeeProfile(employee_id=new_employee.id, **profile_data)
     db.add(profile)
@@ -248,13 +317,13 @@ async def api_create_employee(
         db.add(bank)
 
     # Emergency Contact
-    emer_phone = payload.emergency_contact_phone
-    if payload.emergency_contact_name or emer_phone:
+    emer_phone = payload.emergency_contact_phone or getattr(payload, "emergency_contact", None)
+    if payload.emergency_contact_name or emer_phone or payload.emergency_contact_relation:
         contact = EmployeeEmergencyContact(
             employee_id=new_employee.id,
-            contact_name=payload.emergency_contact_name,
-            phone_number=emer_phone,
-            relationship=payload.emergency_contact_relation,
+            contact_name=payload.emergency_contact_name.strip() if payload.emergency_contact_name else None,
+            phone_number=emer_phone.strip() if emer_phone else None,
+            relationship=payload.emergency_contact_relation.strip() if payload.emergency_contact_relation else None,
             is_primary=True,
         )
         db.add(contact)
@@ -317,23 +386,13 @@ async def api_get_employee(
             status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found"
         )
 
-    # Authorization / Scoping
-    if current_user.id != emp_id and current_user.role not in ["super_admin", "admin", "hr", "hr_admin"]:
-        if current_user.role == "manager":
-            if (
-                not current_user.department_id
-                or employee.department_id != current_user.department_id
-                or employee.role in ["super_admin", "admin", "hr", "hr_admin"]
-            ):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN, detail="Access denied"
-                )
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="Access denied"
-            )
+    if current_user.id != emp_id and not can_access_subordinate(current_user, employee):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Access denied"
+        )
 
-    return _format_employee_out(employee)
+    mask = current_user.role == "manager" and current_user.id != emp_id
+    return _format_employee_out(employee, db=db, mask_sensitive=mask)
 
 
 @router.put("/{emp_id}", response_model=EmployeeOut)
@@ -388,6 +447,11 @@ async def api_update_employee(
     if payload.name:
         employee.name = payload.name.strip()
 
+    if payload.personal_email is not None:
+        employee.personal_email = payload.personal_email.strip().lower() or None
+    if payload.company_email is not None:
+        employee.company_email = payload.company_email.strip().lower() or None
+
     # Administrative and hierarchical management updates
     can_manage = current_user.id != emp_id and can_manage_employee(current_user, employee)
     if can_manage:
@@ -395,24 +459,58 @@ async def api_update_employee(
             clean_role = payload.role.strip().lower()
             if clean_role != employee.role:
                 assert_can_assign_role(current_user, clean_role)
+                old_role = employee.role
                 audit = AuditLog(
                     actor_id=current_user.id,
                     actor_email=current_user.email,
                     action="ROLE_CHANGE",
                     entity="Employee",
                     entity_id=emp_id,
-                    old_value=employee.role,
+                    old_value=old_role,
                     new_value=clean_role,
                 )
                 db.add(audit)
                 employee.role = clean_role
+                if get_role_rank(clean_role) < get_role_rank(old_role):
+                    clear_subordinate_assignments(db, employee.id)
 
+        if (employee.role or "").strip().lower() in ("super_admin", "admin"):
+            employee.reporting_manager_id = None
+            employee.assigned_hr_id = None
+        else:
+            if payload.reporting_manager_id is not None:
+                valid_mgr_id, mgr_err = validate_reporting_assignment(
+                    db, emp_id, payload.reporting_manager_id or None, employee.role
+                )
+                if mgr_err:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=mgr_err)
+                employee.reporting_manager_id = valid_mgr_id
+
+            if payload.assigned_hr_id is not None:
+                valid_hr_id, hr_err = validate_hr_assignment(
+                    db, emp_id, payload.assigned_hr_id or None, employee.role
+                )
+                if hr_err:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=hr_err)
+                employee.assigned_hr_id = valid_hr_id
+
+        if payload.zone_id is not None:
+            employee.zone_id = payload.zone_id
+        if payload.hr_zone_scope is not None:
+            employee.hr_zone_scope = payload.hr_zone_scope
+        if payload.is_geofence_exempt is not None:
+            employee.is_geofence_exempt = payload.is_geofence_exempt
 
         if payload.joining_date is not None:
             employee.joining_date = payload.joining_date
 
         if payload.is_active is not None:
-            employee.is_active = payload.is_active
+            if payload.is_active is False and employee.is_active:
+                deactivate_employee_account(db, employee, current_user, leaving_date=payload.leaving_date)
+            elif payload.is_active is True and not employee.is_active:
+                reactivate_employee_account(db, employee, current_user)
+            else:
+                employee.is_active = payload.is_active
 
         dept_id, desig_id = resolve_dept_and_desig(
             db,
@@ -493,6 +591,28 @@ async def api_update_employee(
             employee.bank_account.account_number = payload.account_number
         if payload.ifsc_code is not None:
             employee.bank_account.ifsc_code = payload.ifsc_code
+
+    # Emergency Contact Update
+    emer_phone = payload.emergency_contact_phone or getattr(payload, "emergency_contact", None)
+    if (
+        payload.emergency_contact_name is not None
+        or emer_phone is not None
+        or payload.emergency_contact_relation is not None
+    ):
+        contact = (
+            db.query(EmployeeEmergencyContact)
+            .filter(EmployeeEmergencyContact.employee_id == employee.id)
+            .first()
+        )
+        if not contact:
+            contact = EmployeeEmergencyContact(employee_id=employee.id, is_primary=True)
+            db.add(contact)
+        if payload.emergency_contact_name is not None:
+            contact.contact_name = payload.emergency_contact_name.strip() if payload.emergency_contact_name else None
+        if emer_phone is not None:
+            contact.phone_number = emer_phone.strip() if emer_phone else None
+        if payload.emergency_contact_relation is not None:
+            contact.relationship = payload.emergency_contact_relation.strip() if payload.emergency_contact_relation else None
 
     db.commit()
     db.refresh(employee)
@@ -631,10 +751,11 @@ async def api_admin_reset_password(
     assert_can_manage_employee(current_user, employee, "reset credentials for")
 
 
-    if len(payload.new_password) < 6:
+    pw_err = validate_password_strength(payload.new_password)
+    if pw_err:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must be at least 6 characters.",
+            detail=pw_err,
         )
 
     employee.hashed_password = get_password_hash(payload.new_password)

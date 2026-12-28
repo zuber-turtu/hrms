@@ -87,11 +87,13 @@
     {% include "partials/_pagination.html" %}
 </div>
 <script>
-    if (typeof lucide !== 'undefined') {
-        lucide.createIcons();
-    }
-    const badge = document.getElementById('audit-count-badge');
-    if (badge) {
-        badge.innerText = "{{ page_data.total_records }}";
-    }
+    (() => {
+        if (typeof lucide !== 'undefined') {
+            lucide.createIcons();
+        }
+        const badge = document.getElementById('audit-count-badge');
+        if (badge) {
+            badge.innerText = "{{ page_data.total_records }}";
+        }
+    })();
 </script>

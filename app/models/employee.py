@@ -18,6 +18,7 @@ class Employee(Base):
     
     name = Column(String, nullable=False, index=True)
     joining_date = Column(Date, default=get_ist_today, index=True)
+    leaving_date = Column(Date, nullable=True)
     
     # Foreign Keys to Department, Designation & CompanyZone
     department_id = Column(Integer, ForeignKey("departments.id"), nullable=True, index=True)
@@ -27,12 +28,18 @@ class Employee(Base):
     # HR Scoping: 'all' (universal access across all zones) or 'zone_only' (scoped to zone_id)
     hr_zone_scope = Column(String, default="all")
 
+    # Hybrid Reporting & HR Ownership (NULL = Auto fallback to Dept Manager / Zone HR)
+    reporting_manager_id = Column(Integer, ForeignKey("employees.id"), nullable=True, index=True)
+    assigned_hr_id = Column(Integer, ForeignKey("employees.id"), nullable=True, index=True)
+
     # Auth & Security details
     token_version = Column(Integer, default=1, nullable=False)
     reset_token = Column(String, nullable=True)
     reset_token_expiry = Column(DateTime, nullable=True)
 
     # Relational Mappings
+    reporting_manager = orm_relationship("Employee", remote_side=[id], foreign_keys=[reporting_manager_id])
+    assigned_hr = orm_relationship("Employee", remote_side=[id], foreign_keys=[assigned_hr_id])
     zone = orm_relationship("CompanyZone", back_populates="employees")
     department = orm_relationship("Department", back_populates="employees")
     designation = orm_relationship("Designation", back_populates="employees")

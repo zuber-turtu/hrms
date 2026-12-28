@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime
+from sqlalchemy import Column, Integer, String, Float, Boolean, DateTime, Date, ForeignKey
 from sqlalchemy.orm import relationship as orm_relationship
 from app.database import Base
 from app.utils.timezone import get_ist_now
@@ -13,6 +13,7 @@ class Company(Base):
     currency_symbol = Column(String, nullable=True)
     currency_code = Column(String, nullable=True)
     working_days_per_month = Column(Integer, nullable=True)
+    week_off_days = Column(String, default="5,6", nullable=True)  # Python weekday indices: 0=Mon..6=Sun (5,6 = Sat,Sun)
     standard_hours_per_day = Column(Float, nullable=True)
     half_day_threshold_hours = Column(Float, nullable=True)
     lunch_break_hours = Column(Float, default=1.0, nullable=True)
@@ -76,5 +77,18 @@ class CompanyZone(Base):
 
     # Relational Mappings
     employees = orm_relationship("Employee", back_populates="zone")
+
+
+class CompanyHoliday(Base):
+    __tablename__ = "holidays"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False)
+    date = Column(Date, nullable=False, index=True)
+    zone_id = Column(Integer, ForeignKey("company_zones.id"), nullable=True, index=True)
+    is_optional = Column(Boolean, default=False)
+    created_at = Column(DateTime, default=get_ist_now)
+
+    zone = orm_relationship("CompanyZone")
 
 

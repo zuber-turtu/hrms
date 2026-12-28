@@ -19,6 +19,10 @@ class PageResult:
     next_page: int
     page_numbers: List[Union[int, str]]
 
+    @property
+    def page(self) -> int:
+        return self.current_page
+
 
 def generate_page_numbers(current_page: int, total_pages: int, delta: int = 2) -> List[Union[int, str]]:
     """

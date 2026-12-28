@@ -3,14 +3,15 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Depends, Request, Form, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy import cast, String
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import and_, or_
 from typing import Optional
 import datetime
 
 from app.database import get_db
 from app.models.employee import Employee
 from app.models.attendance import Attendance
-from app.models.company import Company
+from app.models.company import Company, CompanyHoliday
 from app.models.audit import AuditLog
 from app.dependencies import require_auth, RoleChecker
 from app.config import settings
@@ -20,9 +21,11 @@ from app.services.excel_exporter import export_attendance_excel, export_attendan
 from app.utils.timezone import get_ist_today, get_ist_now
 from app.utils.security import get_safe_redirect
 from app.utils.attendance import update_attendance_request_state
-from app.utils.permissions import assert_can_manage_employee, can_manage_employee
+from app.utils.permissions import assert_can_manage_employee, can_manage_employee, can_access_subordinate, apply_subordinate_scope_filter
+from app.utils.flash import flash_redirect
 
 from app.templates_config import templates
+from app.services.notification_service import notify_attendance_override, notify_leave_work_conflict_on_checkin
 
 router = APIRouter(prefix="/attendance")
 
@@ -37,7 +40,12 @@ async def attendance_log(
     page_size: Optional[int] = 25,
     q: Optional[str] = None,
     date: Optional[str] = None,
+    month: Optional[int] = None,
+    year: Optional[int] = None,
     status: Optional[str] = None,
+    scope: Optional[str] = None,
+    role: Optional[str] = None,
+    department_id: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: Employee = Depends(require_auth),
 ):
@@ -45,49 +53,93 @@ async def attendance_log(
     import math
     from app.utils.pagination import PageResult, generate_page_numbers
     
-    query = db.query(Attendance)
-
-    if current_user.role in ["employee", "intern"]:
-        query = query.filter(Attendance.employee_id == current_user.id)
-    elif current_user.role == "manager":
-        # Scoped to own department subordinates
-        query = (
-            query.join(Employee, Attendance.employee_id == Employee.id)
-            .filter(
-                Employee.department_id == current_user.department_id,
-                Employee.role.notin_(["super_admin", "admin", "hr", "hr_admin"])
-            )
-        )
-    elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
-        query = (
-            query.join(Employee, Attendance.employee_id == Employee.id)
-            .filter(Employee.role != "super_admin", Employee.zone_id == current_user.zone_id)
-        )
+    is_higher_role = current_user.role in ["super_admin", "admin", "hr", "hr_admin", "manager"]
+    if not is_higher_role:
+        effective_scope = "my"
+    elif current_user.role in ["super_admin", "admin"]:
+        effective_scope = "team"
     else:
-        query = (
-            query.join(Employee, Attendance.employee_id == Employee.id)
-            .filter(Employee.role != "super_admin")
-        )
+        effective_scope = "my" if scope == "my" else "team"
+
+    query = db.query(Attendance).join(Employee, Attendance.employee_id == Employee.id)
+
+    if effective_scope == "my":
+        query = query.filter(Attendance.employee_id == current_user.id)
+    elif current_user.role in ["manager", "hr", "hr_admin"]:
+        query = apply_subordinate_scope_filter(query, current_user, Employee)
+    else:
+        # Admin and Super Admin
+        if current_user.role != "super_admin":
+            query = query.filter(Employee.role != "super_admin")
+
+    # Higher roles filter in team mode
+    if effective_scope == "team" and role and role.strip() and role.strip() != "all":
+        query = query.filter(Employee.role == role.strip())
+
+    dept_id_int = None
+    if department_id and department_id.strip() and department_id.strip().isdigit():
+        dept_id_int = int(department_id.strip())
+        if effective_scope == "team" and dept_id_int > 0:
+            query = query.filter(Employee.department_id == dept_id_int)
 
     today = get_ist_today()
     now_ist = get_ist_now()
 
-    # Filter by date at database level, or default to recent window (last 45 days) to prevent unbounded full-table scans
+    # Filter by date, or month/year, or default to recent 45-day window
+    today = get_ist_today()
     if date and date.strip():
         query = query.filter(Attendance.date == date.strip())
+    elif (year and year > 0) or (month and 1 <= month <= 12):
+        import calendar as _cal
+        sel_yr = year if (year and year > 0) else today.year
+        if month and 1 <= month <= 12:
+            _, last_day = _cal.monthrange(sel_yr, month)
+            m_start = datetime.date(sel_yr, month, 1)
+            m_end = datetime.date(sel_yr, month, last_day)
+            query = query.filter(Attendance.date >= m_start, Attendance.date <= m_end)
+        else:
+            query = query.filter(
+                Attendance.date >= datetime.date(sel_yr, 1, 1),
+                Attendance.date <= datetime.date(sel_yr, 12, 31),
+            )
+    elif (year and year > 0) or (month and 1 <= month <= 12):
+        import calendar as _cal
+        sel_yr = year if (year and year > 0) else today.year
+        if month and 1 <= month <= 12:
+            _, last_day = _cal.monthrange(sel_yr, month)
+            m_start = datetime.date(sel_yr, month, 1)
+            m_end = datetime.date(sel_yr, month, last_day)
+            query = query.filter(Attendance.date >= m_start, Attendance.date <= m_end)
+        else:
+            query = query.filter(
+                Attendance.date >= datetime.date(sel_yr, 1, 1),
+                Attendance.date <= datetime.date(sel_yr, 12, 31),
+            )
     else:
         window_start = today - datetime.timedelta(days=45)
         query = query.filter(Attendance.date >= window_start)
 
     # Search keyword filtering directly in SQL
     if q and q.strip():
-        search_term = f"%{q.strip()}%"
-        if current_user.role in ["employee", "intern"]:
-            query = query.join(Employee, Attendance.employee_id == Employee.id)
+        search_raw = q.strip()
+        search_term = f"%{search_raw}%"
+        id_conditions = []
+        last_segment = search_raw.rsplit("-", 1)[-1].strip() if "-" in search_raw else ""
+        if last_segment and last_segment.isdigit():
+            id_conditions.append(Employee.id == int(last_segment))
+        digits_only = "".join(filter(str.isdigit, search_raw))
+        if digits_only:
+            try:
+                id_conditions.append(Employee.id == int(digits_only))
+            except ValueError:
+                pass
+            if len(digits_only) < 4:
+                id_conditions.append(cast(Employee.id, String).ilike(f"%{digits_only.lstrip('0') or '0'}%"))
         query = query.filter(
             (Employee.name.ilike(search_term))
             | (Employee.email.ilike(search_term))
             | (cast(Attendance.date, String).ilike(search_term))
+            | (or_(*id_conditions) if id_conditions else False)
         )
 
     # Status filter directly in SQL
@@ -118,17 +170,20 @@ async def attendance_log(
         .all()
     )
 
+    company = db.query(Company).first()
+    standard_hours = float(company.standard_hours_per_day or 7.0) if company else 7.0
+
     # Stage 2: Fetch only the punch rows matching those target pairs
     logs_data = []
     if page_pairs:
-        from sqlalchemy.orm import joinedload
-        from sqlalchemy import and_, or_
         pair_filters = [and_(Attendance.date == d, Attendance.employee_id == eid) for d, eid in page_pairs]
         target_logs = (
             db.query(Attendance)
             .options(
                 joinedload(Attendance.employee).joinedload(Employee.profile),
-                joinedload(Attendance.employee).joinedload(Employee.zone)
+                joinedload(Attendance.employee).joinedload(Employee.zone),
+                joinedload(Attendance.employee).joinedload(Employee.department),
+                joinedload(Attendance.employee).joinedload(Employee.designation),
             )
             .filter(or_(*pair_filters))
             .order_by(Attendance.date.desc(), Attendance.check_in.desc(), Attendance.id.desc())
@@ -137,6 +192,32 @@ async def attendance_log(
         grouped = defaultdict(list)
         for log in target_logs:
             grouped[(log.date, log.employee_id)].append(log)
+
+        from app.models.leave import LeaveApplication
+        target_emp_ids = list({eid for _, eid in page_pairs})
+        min_pair_date = min(d for d, _ in page_pairs)
+        max_pair_date = max(d for d, _ in page_pairs)
+        approved_leave_conflicts = {}
+        if target_emp_ids:
+            overlapping_leaves = (
+                db.query(LeaveApplication)
+                .options(joinedload(LeaveApplication.leave_type))
+                .filter(
+                    LeaveApplication.employee_id.in_(target_emp_ids),
+                    LeaveApplication.status == "approved",
+                    LeaveApplication.is_half_day == False,
+                    LeaveApplication.end_date >= min_pair_date,
+                    LeaveApplication.start_date <= max_pair_date,
+                )
+                .all()
+            )
+            for lv in overlapping_leaves:
+                cur_d = max(lv.start_date, min_pair_date)
+                end_d = min(lv.end_date, max_pair_date)
+                lv_name = lv.leave_type.name if lv.leave_type else "Leave"
+                while cur_d <= end_d:
+                    approved_leave_conflicts[(cur_d, lv.employee_id)] = (lv.id, lv_name)
+                    cur_d += datetime.timedelta(days=1)
 
         for (log_date, emp_id) in page_pairs:
             group_logs = grouped.get((log_date, emp_id), [])
@@ -183,14 +264,22 @@ async def attendance_log(
             mins = int((total_seconds % 3600) // 60)
             secs = int(total_seconds % 60)
             total_active_str = f"{hrs:02d}:{mins:02d}:{secs:02d}"
+
+            has_active_session = any(not l.check_out and l.date == today for l in group_logs)
+            if not is_missed and not has_active_session and not is_overridden and total_seconds < (standard_hours * 3600):
+                is_missed = True
             
             latest_log = group_logs[0]
             latest_dist = latest_log.check_in_distance_m if latest_log.check_in_distance_m is not None else latest_log.check_out_distance_m
             latest_in_range = latest_log.check_in_in_range if latest_log.check_in_in_range is not None else latest_log.check_out_in_range
-            is_exempt = bool(employee and employee.profile and employee.profile.is_geofence_exempt)
             work_mode = latest_log.work_mode or ("wfh" if latest_log.wfh_request_id else "office")
+            is_exempt = latest_dist is None and (
+                work_mode == "remote"
+                or bool(employee and employee.profile and employee.profile.is_geofence_exempt)
+            )
             loc_name = latest_log.check_in_location_name or latest_log.check_out_location_name or ("Office" if latest_in_range else "Outside Perimeter")
 
+            conflict_info = approved_leave_conflicts.get((log_date, emp_id))
             item = {
                 "id": latest_log.id,  # primary ID for override actions (latest punch session)
                 "date": log_date,
@@ -207,6 +296,9 @@ async def attendance_log(
                 "is_exempt": is_exempt,
                 "work_mode": work_mode,
                 "location_name": loc_name,
+                "has_leave_conflict": bool(conflict_info),
+                "conflict_leave_id": conflict_info[0] if conflict_info else None,
+                "conflict_leave_type": conflict_info[1] if conflict_info else None,
             }
             logs_data.append(item)
 
@@ -227,15 +319,57 @@ async def attendance_log(
         page_numbers=generate_page_numbers(page_int, total_pages),
     )
 
+    manual_employees = []
+    if current_user.role in ["super_admin", "admin", "hr", "hr_admin"]:
+        emp_q = (
+            db.query(Employee)
+            .options(joinedload(Employee.department))
+            .filter(
+                Employee.is_active == True,
+                Employee.id != current_user.id,
+            )
+        )
+        if current_user.role != "super_admin":
+            emp_q = emp_q.filter(Employee.role != "super_admin")
+        if current_user.role in ["hr", "hr_admin"]:
+            emp_q = apply_subordinate_scope_filter(emp_q, current_user, Employee)
+        manual_employees = emp_q.order_by(Employee.name.asc()).all()
+
+    company = db.query(Company).first()
+    from app.services.payroll_calculator import get_company_week_offs
+    week_off_days = sorted(get_company_week_offs(company))
+    is_today_week_off = today.weekday() in week_off_days
+    available_years = list(range(today.year, today.year - 4, -1))
+
+    from app.models.department import Department
+    all_departments = db.query(Department).order_by(Department.name.asc()).all()
+
+    verified_count = sum(1 for x in logs_data if not x["is_missed"] and not x["is_overridden"])
+    exception_count = sum(1 for x in logs_data if x["is_missed"] or x["is_overridden"])
+
     context_payload = {
         "request": request,
         "user": current_user,
+        "company": company,
+        "all_departments": all_departments,
+        "selected_department_id": dept_id_int or 0,
         "page_data": page_data,
         "logs": page_data.items,
         "total_count": len(logs_data),
+        "verified_count": verified_count,
+        "exception_count": exception_count,
         "selected_date": date or "",
+        "selected_month": month or 0,
+        "selected_year": year or 0,
+        "available_years": available_years,
+        "week_off_days": week_off_days,
+        "is_today_week_off": is_today_week_off,
         "selected_status": status or "all",
-        "q": q or ""
+        "selected_scope": effective_scope,
+        "selected_role": role or "all",
+        "is_higher_role": is_higher_role,
+        "q": q or "",
+        "manual_employees": manual_employees,
     }
 
     if request.headers.get("HX-Request"):
@@ -330,6 +464,7 @@ async def check_in(
         )
         db.add(audit)
         db.commit()
+        notify_leave_work_conflict_on_checkin(db, current_user, today)
 
     if request.headers.get("HX-Request"):
         update_attendance_request_state(db, current_user, request)
@@ -423,6 +558,7 @@ async def check_out(
         )
         db.add(audit)
         db.commit()
+        notify_leave_work_conflict_on_checkin(db, current_user, today)
 
     if request.headers.get("HX-Request"):
         update_attendance_request_state(db, current_user, request)
@@ -463,26 +599,12 @@ async def override_attendance(
             detail="Operation not permitted: You cannot adjust your own attendance record."
         )
 
-    # Hierarchical Privilege Enforcement: lower role cannot override attendance for equal or higher role
-    assert_can_manage_employee(current_user, log.employee, "override attendance for")
-
-    # Scope verification: Managers can only override records of subordinates in their own department
-    if current_user.role == "manager":
-        if (
-            not current_user.department_id
-            or log.employee.department_id != current_user.department_id
-            or log.employee.role in ["super_admin", "admin", "hr", "hr_admin"]
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail="Operation not permitted: Managers can only adjust attendance for subordinates in their department."
-            )
-    elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
-        if log.employee.zone_id != current_user.zone_id:
-            raise HTTPException(
-                status_code=403,
-                detail="Operation not permitted: HR is restricted to their assigned operating zone."
-            )
+    # Scope & Hierarchy verification: Managers / Zone-HR can only override records of their assigned subordinates
+    if not can_access_subordinate(current_user, log.employee):
+        raise HTTPException(
+            status_code=403,
+            detail="Operation not permitted: You can only adjust attendance for employees within your reporting or zone scope."
+        )
 
     old_val = f"In: {log.check_in}, Out: {log.check_out}"
 
@@ -510,8 +632,111 @@ async def override_attendance(
     )
     db.add(audit)
     db.commit()
+    notify_attendance_override(db, log.employee_id, log.date, current_user.name)
 
     return RedirectResponse(url="/attendance", status_code=302)
+
+
+@router.post("/manual")
+async def manual_attendance_entry(
+    request: Request,
+    employee_id: int = Form(...),
+    date: str = Form(...),
+    check_in_time: str = Form(...),
+    check_out_time: Optional[str] = Form(None),
+    work_mode: str = Form("office"),
+    reason: str = Form("Manual HR Entry"),
+    db: Session = Depends(get_db),
+    current_user: Employee = Depends(allow_hr_admin),
+):
+    """Web-only endpoint for HR/Admin to manually log attendance for an employee who missed punching."""
+    if current_user.role not in ["super_admin", "admin", "hr", "hr_admin"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Only HR and Admin roles can create manual attendance entries.",
+        )
+
+    target_emp = db.query(Employee).filter(Employee.id == employee_id, Employee.is_active == True).first()
+    if not target_emp:
+        return flash_redirect(url="/attendance", message="Selected employee not found or inactive.", category="error")
+
+    if current_user.id == target_emp.id:
+        return flash_redirect(url="/attendance", message="You cannot add manual attendance for yourself.", category="error")
+
+    assert_can_manage_employee(current_user, target_emp, "create manual attendance for")
+
+    if (
+        current_user.role in ["hr", "hr_admin"]
+        and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only"
+        and current_user.zone_id
+        and target_emp.zone_id != current_user.zone_id
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Operation not permitted: HR is restricted to their assigned operating zone.",
+        )
+
+    try:
+        target_date = datetime.datetime.strptime(date.strip(), "%Y-%m-%d").date()
+        in_h, in_m = map(int, check_in_time.strip().split(":"))
+        check_in_dt = datetime.datetime.combine(target_date, datetime.time(in_h, in_m))
+        check_out_dt = None
+        if check_out_time and check_out_time.strip():
+            out_h, out_m = map(int, check_out_time.strip().split(":"))
+            check_out_dt = datetime.datetime.combine(target_date, datetime.time(out_h, out_m))
+            if check_out_dt <= check_in_dt:
+                return flash_redirect(
+                    url="/attendance",
+                    message="Check-out time must be later than check-in time.",
+                    category="error",
+                )
+    except ValueError:
+        return flash_redirect(url="/attendance", message="Invalid date or time format.", category="error")
+
+    existing = (
+        db.query(Attendance)
+        .filter(Attendance.employee_id == target_emp.id, Attendance.date == target_date)
+        .first()
+    )
+    if existing:
+        return flash_redirect(
+            url="/attendance",
+            message=f"An attendance record already exists for {target_emp.name} on {target_date}. Use Override instead.",
+            category="error",
+        )
+
+    safe_mode = work_mode.strip().lower() if work_mode and work_mode.strip().lower() in ["office", "wfh", "remote"] else "office"
+    clean_reason = reason.strip() or "Manual HR Entry"
+
+    new_log = Attendance(
+        employee_id=target_emp.id,
+        date=target_date,
+        check_in=check_in_dt,
+        check_out=check_out_dt,
+        is_overridden=True,
+        override_reason=clean_reason,
+        work_mode=safe_mode,
+    )
+    db.add(new_log)
+    db.flush()
+
+    audit = AuditLog(
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        action="MANUAL_ATTENDANCE_CREATED",
+        entity="Attendance",
+        entity_id=new_log.id,
+        old_value="None",
+        new_value=f"Employee: {target_emp.name}, Date: {target_date}, In: {check_in_dt}, Out: {check_out_dt}, Mode: {safe_mode}",
+    )
+    db.add(audit)
+    db.commit()
+
+    return flash_redirect(
+        url="/attendance",
+        message=f"Manual attendance recorded for {target_emp.name} on {target_date}.",
+        category="success",
+    )
 
 
 # =========================================================================
@@ -522,39 +747,84 @@ async def override_attendance(
 async def export_attendance_logs_excel(
     q: Optional[str] = None,
     date: Optional[str] = None,
+    month: Optional[int] = None,
+    year: Optional[int] = None,
     status: Optional[str] = None,
+    scope: Optional[str] = None,
+    role: Optional[str] = None,
+    department_id: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: Employee = Depends(require_auth),
 ):
     """Exports daily or filtered attendance punch records to Excel."""
     from collections import defaultdict
-    query = db.query(Attendance)
-
-    if current_user.role in ["employee", "intern"]:
-        query = query.filter(Attendance.employee_id == current_user.id)
-    elif current_user.role == "manager":
-        query = (
-            query.join(Employee, Attendance.employee_id == Employee.id)
-            .filter(
-                Employee.department_id == current_user.department_id,
-                Employee.role.notin_(["super_admin", "admin", "hr", "hr_admin"])
-            )
-        )
-    elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
-        query = (
-            query.join(Employee, Attendance.employee_id == Employee.id)
-            .filter(Employee.role != "super_admin", Employee.zone_id == current_user.zone_id)
-        )
+    is_higher_role = current_user.role in ["super_admin", "admin", "hr", "hr_admin", "manager"]
+    if not is_higher_role:
+        effective_scope = "my"
+    elif current_user.role in ["super_admin", "admin"]:
+        effective_scope = "team"
     else:
-        query = (
-            query.join(Employee, Attendance.employee_id == Employee.id)
-            .filter(Employee.role != "super_admin")
-        )
+        effective_scope = "my" if scope == "my" else "team"
 
+    query = db.query(Attendance).join(Employee, Attendance.employee_id == Employee.id)
+
+    if effective_scope == "my":
+        query = query.filter(Attendance.employee_id == current_user.id)
+    elif current_user.role in ["manager", "hr", "hr_admin"]:
+        query = apply_subordinate_scope_filter(query, current_user, Employee)
+    else:
+        if current_user.role != "super_admin":
+            query = query.filter(Employee.role != "super_admin")
+
+    if effective_scope == "team" and role and role.strip() and role.strip() != "all":
+        query = query.filter(Employee.role == role.strip())
+
+    today = get_ist_today()
     if date and date.strip():
         query = query.filter(Attendance.date == date.strip())
+    elif (year and year > 0) or (month and 1 <= month <= 12):
+        import calendar as _cal
+        sel_yr = year if (year and year > 0) else today.year
+        if month and 1 <= month <= 12:
+            _, last_day = _cal.monthrange(sel_yr, month)
+            m_start = datetime.date(sel_yr, month, 1)
+            m_end = datetime.date(sel_yr, month, last_day)
+            query = query.filter(Attendance.date >= m_start, Attendance.date <= m_end)
+        else:
+            query = query.filter(
+                Attendance.date >= datetime.date(sel_yr, 1, 1),
+                Attendance.date <= datetime.date(sel_yr, 12, 31),
+            )
+    else:
+        window_start = today - datetime.timedelta(days=45)
+        query = query.filter(Attendance.date >= window_start)
 
-    raw_logs = query.order_by(Attendance.date.desc(), Attendance.check_in.desc(), Attendance.id.desc()).all()
+    if q and q.strip():
+        search_raw = q.strip()
+        search_term = f"%{search_raw}%"
+        id_conditions = []
+        last_segment = search_raw.rsplit("-", 1)[-1].strip() if "-" in search_raw else ""
+        if last_segment and last_segment.isdigit():
+            id_conditions.append(Employee.id == int(last_segment))
+        digits_only = "".join(filter(str.isdigit, search_raw))
+        if digits_only:
+            try:
+                id_conditions.append(Employee.id == int(digits_only))
+            except ValueError:
+                pass
+            if len(digits_only) < 4:
+                id_conditions.append(cast(Employee.id, String).ilike(f"%{digits_only.lstrip('0') or '0'}%"))
+        query = query.filter(
+            (Employee.name.ilike(search_term))
+            | (Employee.email.ilike(search_term))
+            | (cast(Attendance.date, String).ilike(search_term))
+            | (or_(*id_conditions) if id_conditions else False)
+        )
+
+    raw_logs = query.order_by(Attendance.date.desc(), Attendance.check_in.asc(), Attendance.id.asc()).all()
+
+    company = db.query(Company).first()
+    standard_hours = float(company.standard_hours_per_day or 7.0) if company else 7.0
 
     grouped = defaultdict(list)
     for log in raw_logs:
@@ -568,6 +838,7 @@ async def export_attendance_logs_excel(
         employee = group_logs[0].employee
         total_seconds = 0
         is_overridden = False
+        is_missed = False
         override_reason = ""
 
         for log in group_logs:
@@ -584,12 +855,26 @@ async def export_attendance_logs_excel(
             else:
                 if log.date < today:
                     end = log.check_in
+                    is_missed = True
                 else:
                     end = now_ist
 
             if start and end:
                 diff = (end - start).total_seconds()
                 total_seconds += max(0, diff)
+
+        has_active_session = any(not l.check_out and l.date == today for l in group_logs)
+        if not is_missed and not has_active_session and not is_overridden and total_seconds < (standard_hours * 3600):
+            is_missed = True
+
+        if status and status.strip() and status.strip() != "all":
+            st = status.strip().lower()
+            if st == "missed" and not is_missed:
+                continue
+            elif st == "overridden" and not is_overridden:
+                continue
+            elif st == "normal" and (is_missed or is_overridden):
+                continue
 
         hrs = int(total_seconds // 3600)
         mins = int((total_seconds % 3600) // 60)
@@ -622,17 +907,6 @@ async def export_attendance_logs_excel(
             "override_reason": override_reason,
         }
 
-        if q and q.strip():
-            query_lower = q.strip().lower()
-            emp_name = (employee.name or "").lower() if employee else ""
-            date_str = str(log_date).lower()
-            if query_lower not in emp_name and query_lower not in date_str:
-                continue
-
-        if status and status.strip() and status.lower() != "all":
-            if status.lower() not in status_label.lower():
-                continue
-
         logs_data.append(item)
 
     company = db.query(Company).first()
@@ -653,10 +927,8 @@ async def export_monthly_matrix_endpoint(
     sel_year = year if (year and year > 2000) else today.year
 
     emp_query = db.query(Employee).filter(Employee.is_active == True, Employee.role != "super_admin")
-    if current_user.role == "manager":
-        emp_query = emp_query.filter(Employee.department_id == current_user.department_id)
-    elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
-        emp_query = emp_query.filter(Employee.zone_id == current_user.zone_id)
+    if current_user.role in ["manager", "hr", "hr_admin"]:
+        emp_query = apply_subordinate_scope_filter(emp_query, current_user, Employee)
     elif dept_id and dept_id > 0:
         emp_query = emp_query.filter(Employee.department_id == dept_id)
 
@@ -687,3 +959,345 @@ async def export_monthly_matrix_endpoint(
 
     company = db.query(Company).first()
     return export_attendance_monthly_matrix_excel(employees, grouped_matrix, sel_month, sel_year, company)
+
+
+@router.get("/calendar-data")
+async def get_attendance_calendar_data(
+    year: Optional[int] = None,
+    month: Optional[int] = None,
+    employee_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: Employee = Depends(require_auth),
+):
+    """Returns monthly attendance grid data (P, WFH, WO, !, ADJ) for the Web Calendar modal."""
+    import calendar as _cal
+    from collections import defaultdict
+    from fastapi.responses import JSONResponse
+    from app.services.payroll_calculator import get_company_week_offs
+
+    today = get_ist_today()
+    now_ist = get_ist_now()
+    sel_year = year if year and 2000 <= year <= 2100 else today.year
+    sel_month = month if month and 1 <= month <= 12 else today.month
+
+    target_emp = current_user
+    target_emp_id = current_user.id
+    target_emp_name = current_user.name
+    if employee_id and employee_id != current_user.id:
+        if current_user.role not in ["super_admin", "admin", "hr", "hr_admin", "manager"]:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        target_emp = db.query(Employee).filter(Employee.id == employee_id).first()
+        if not target_emp:
+            return JSONResponse({"detail": "Employee not found"}, status_code=404)
+        if not can_access_subordinate(current_user, target_emp) and current_user.role not in ["super_admin", "admin"]:
+            return JSONResponse({"detail": "Unauthorized"}, status_code=403)
+        target_emp_id = target_emp.id
+        target_emp_name = target_emp.name
+
+    _, last_day = _cal.monthrange(sel_year, sel_month)
+    m_start = datetime.date(sel_year, sel_month, 1)
+    m_end = datetime.date(sel_year, sel_month, last_day)
+
+    company = db.query(Company).first()
+    week_off_days = sorted(get_company_week_offs(company))
+    standard_hours = float(company.standard_hours_per_day or 7.0) if company else 7.0
+    half_day_hours = float(company.half_day_threshold_hours or (standard_hours / 2.0)) if company else (standard_hours / 2.0)
+
+    rows = (
+        db.query(Attendance)
+        .filter(
+            Attendance.employee_id == target_emp_id,
+            Attendance.date >= m_start,
+            Attendance.date <= m_end,
+        )
+        .order_by(Attendance.date.asc(), Attendance.check_in.asc())
+        .all()
+    )
+
+    grouped = defaultdict(list)
+    for r in rows:
+        grouped[r.date.strftime("%Y-%m-%d")].append(r)
+
+    from app.models.leave import LeaveApplication, WfhRequest
+
+    days = {}
+    summary = {
+        "present": 0,
+        "wfh": 0,
+        "missed": 0,
+        "overridden": 0,
+        "leave": 0,
+        "pending": 0,
+        "rejected": 0,
+        "lapsed": 0,
+        "holiday": 0,
+        "absent": 0,
+    }
+
+    holiday_query = db.query(CompanyHoliday).filter(
+        CompanyHoliday.date >= m_start,
+        CompanyHoliday.date <= m_end,
+    )
+    if target_emp.zone_id:
+        holiday_query = holiday_query.filter(
+            or_(CompanyHoliday.zone_id.is_(None), CompanyHoliday.zone_id == target_emp.zone_id)
+        )
+    else:
+        holiday_query = holiday_query.filter(CompanyHoliday.zone_id.is_(None))
+    holiday_by_date = {}
+    for hol in holiday_query.all():
+        h_iso = hol.date.strftime("%Y-%m-%d")
+        if h_iso not in holiday_by_date or hol.zone_id is not None:
+            holiday_by_date[h_iso] = {
+                "name": hol.name,
+                "is_optional": bool(hol.is_optional),
+            }
+
+    tracked_statuses = ["approved", "pending", "rejected", "lapsed"]
+    status_rank = {"approved": 4, "pending": 3, "rejected": 2, "lapsed": 1}
+
+    all_leaves = (
+        db.query(LeaveApplication)
+        .filter(
+            LeaveApplication.employee_id == target_emp_id,
+            LeaveApplication.status.in_(tracked_statuses),
+            LeaveApplication.start_date <= m_end,
+            LeaveApplication.end_date >= m_start,
+        )
+        .all()
+    )
+    all_wfh = (
+        db.query(WfhRequest)
+        .filter(
+            WfhRequest.employee_id == target_emp_id,
+            WfhRequest.status.in_(tracked_statuses),
+            WfhRequest.start_date <= m_end,
+            WfhRequest.end_date >= m_start,
+        )
+        .all()
+    )
+
+    leave_by_date = {}
+    for lv in all_leaves:
+        lv_status = (lv.status or "").lower()
+        lv_rank = status_rank.get(lv_status, 0)
+        cur = max(lv.start_date, m_start)
+        end_d = min(lv.end_date, m_end)
+        while cur <= end_d:
+            iso = cur.strftime("%Y-%m-%d")
+            existing = leave_by_date.get(iso)
+            if not existing or lv_rank >= status_rank.get(existing["status"], 0):
+                leave_by_date[iso] = {
+                    "type": lv.leave_type.name if lv.leave_type else "Leave",
+                    "status": lv_status,
+                    "reason": lv.reason or "",
+                    "is_half_day": bool(lv.is_half_day),
+                }
+            cur += datetime.timedelta(days=1)
+
+    wfh_by_date = {}
+    for wf in all_wfh:
+        wf_status = (wf.status or "").lower()
+        wf_rank = status_rank.get(wf_status, 0)
+        cur = max(wf.start_date, m_start)
+        end_d = min(wf.end_date, m_end)
+        while cur <= end_d:
+            iso = cur.strftime("%Y-%m-%d")
+            existing = wfh_by_date.get(iso)
+            if not existing or wf_rank >= status_rank.get(existing["status"], 0):
+                wfh_by_date[iso] = {
+                    "status": wf_status,
+                    "reason": wf.reason or ("Direct WFH Allocation" if wf.is_direct_allocation else "Work From Home"),
+                    "is_half_day": bool(wf.is_half_day),
+                }
+            cur += datetime.timedelta(days=1)
+
+    for day_num in range(1, last_day + 1):
+        d_date = datetime.date(sel_year, sel_month, day_num)
+        d_iso = d_date.strftime("%Y-%m-%d")
+        group_logs = grouped.get(d_iso)
+        leave_entry = leave_by_date.get(d_iso)
+        wfh_entry = wfh_by_date.get(d_iso)
+        holiday_entry = holiday_by_date.get(d_iso)
+        is_wo = d_date.weekday() in week_off_days
+
+        if group_logs:
+            total_seconds = 0.0
+            sessions = []
+            is_overridden = False
+            override_reason = ""
+            is_missed = False
+
+            for log in group_logs:
+                if log.is_overridden:
+                    is_overridden = True
+                    override_reason = log.override_reason or ""
+                start = log.check_in
+                if not start and not log.check_out:
+                    sessions.append("No Punch")
+                    continue
+                if log.check_out:
+                    end = log.check_out
+                    out_str = log.check_out.strftime("%I:%M %p")
+                elif log.date < today:
+                    end = log.check_in
+                    out_str = "Missed"
+                    is_missed = True
+                else:
+                    end = now_ist
+                    out_str = "Active"
+                if start and end:
+                    total_seconds += max(0.0, (end - start).total_seconds())
+                in_str = log.check_in.strftime("%I:%M %p") if log.check_in else "--"
+                sessions.append(f"{in_str} - {out_str}")
+
+            has_active = any(not l.check_out and l.date == today for l in group_logs)
+            has_half_day_approved = (
+                (leave_entry and leave_entry["status"] == "approved" and leave_entry.get("is_half_day"))
+                or (wfh_entry and wfh_entry["status"] == "approved" and wfh_entry.get("is_half_day"))
+            )
+            required_hours = half_day_hours if has_half_day_approved else standard_hours
+            if not is_missed and not has_active and not is_overridden and total_seconds < (required_hours * 3600):
+                is_missed = True
+
+            hrs = int(total_seconds // 3600)
+            mins = int((total_seconds % 3600) // 60)
+            total_active_str = f"{hrs:02d}h {mins:02d}m"
+
+            latest = group_logs[0]
+            work_mode = latest.work_mode or ("wfh" if latest.wfh_request_id else "office")
+            is_wfh = work_mode in ("wfh", "remote") or (wfh_entry and wfh_entry["status"] == "approved")
+
+            if is_overridden:
+                tag = "ADJ"
+                summary["overridden"] += 1
+            elif is_missed:
+                tag = "!"
+                summary["missed"] += 1
+            elif is_wfh:
+                tag = "WFH"
+                work_mode = "wfh"
+                summary["wfh"] += 1
+            else:
+                tag = "P"
+                summary["present"] += 1
+
+            days[d_iso] = {
+                "tag": tag,
+                "work_mode": work_mode,
+                "total_active": total_active_str,
+                "sessions": ", ".join(sessions),
+                "is_missed": is_missed,
+                "is_overridden": is_overridden,
+                "is_active": has_active,
+                "override_reason": override_reason,
+                "leave_info": leave_entry,
+                "wfh_info": wfh_entry,
+                "holiday_info": holiday_entry,
+                "has_leave_conflict": bool(
+                    leave_entry and leave_entry["status"] == "approved" and not leave_entry.get("is_half_day")
+                ),
+            }
+        elif leave_entry and leave_entry["status"] == "approved":
+            days[d_iso] = {
+                "tag": "LV",
+                "work_mode": "leave",
+                "total_active": "00h 00m",
+                "sessions": "",
+                "is_missed": False,
+                "is_overridden": False,
+                "is_active": False,
+                "override_reason": "",
+                "leave_info": leave_entry,
+                "wfh_info": wfh_entry,
+                "holiday_info": holiday_entry,
+                "has_leave_conflict": False,
+            }
+            summary["leave"] += 1
+        elif wfh_entry and wfh_entry["status"] == "approved":
+            days[d_iso] = {
+                "tag": "WFH",
+                "work_mode": "wfh",
+                "total_active": "00h 00m",
+                "sessions": "",
+                "is_missed": False,
+                "is_overridden": False,
+                "is_active": False,
+                "override_reason": "",
+                "leave_info": leave_entry,
+                "wfh_info": wfh_entry,
+                "holiday_info": holiday_entry,
+                "has_leave_conflict": False,
+            }
+            summary["wfh"] += 1
+        elif holiday_entry:
+            days[d_iso] = {
+                "tag": "HOL",
+                "work_mode": "holiday",
+                "total_active": "00h 00m",
+                "sessions": "",
+                "is_missed": False,
+                "is_overridden": False,
+                "is_active": False,
+                "override_reason": "",
+                "leave_info": leave_entry,
+                "wfh_info": wfh_entry,
+                "holiday_info": holiday_entry,
+                "has_leave_conflict": False,
+            }
+            summary["holiday"] += 1
+        elif leave_entry or wfh_entry:
+            lv_status = leave_entry["status"] if leave_entry else ""
+            wf_status = wfh_entry["status"] if wfh_entry else ""
+            best_status = lv_status if status_rank.get(lv_status, 0) >= status_rank.get(wf_status, 0) else wf_status
+            work_mode = "leave" if (leave_entry and lv_status == best_status) else "wfh"
+            if best_status == "pending":
+                tag = "PEND"
+                summary["pending"] += 1
+            elif best_status == "rejected":
+                tag = "REJ"
+                summary["rejected"] += 1
+            else:
+                tag = "LAP"
+                summary["lapsed"] += 1
+
+            days[d_iso] = {
+                "tag": tag,
+                "work_mode": work_mode,
+                "total_active": "00h 00m",
+                "sessions": "",
+                "is_missed": False,
+                "is_overridden": False,
+                "is_active": False,
+                "override_reason": "",
+                "leave_info": leave_entry,
+                "wfh_info": wfh_entry,
+                "holiday_info": holiday_entry,
+                "has_leave_conflict": False,
+            }
+        elif d_date < today and not is_wo and (not target_emp.joining_date or d_date >= target_emp.joining_date):
+            days[d_iso] = {
+                "tag": "ABS",
+                "work_mode": "absent",
+                "total_active": "00h 00m",
+                "sessions": "",
+                "is_missed": False,
+                "is_overridden": False,
+                "is_active": False,
+                "override_reason": "",
+                "leave_info": None,
+                "wfh_info": None,
+                "holiday_info": None,
+            }
+            summary["absent"] += 1
+
+    return {
+        "year": sel_year,
+        "month": sel_month,
+        "today": today.strftime("%Y-%m-%d"),
+        "employee_id": target_emp_id,
+        "employee_name": target_emp_name,
+        "week_off_days": week_off_days,
+        "days": days,
+        "summary": summary,
+    }

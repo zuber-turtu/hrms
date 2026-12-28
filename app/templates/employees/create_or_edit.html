@@ -9,8 +9,9 @@
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
             <div class="flex items-center space-x-2">
-                <a href="/employees" class="text-xs font-semibold text-slate-500 hover:text-teal-700 transition-colors flex items-center">
-                    <i data-lucide="arrow-left" class="w-3.5 h-3.5 mr-1"></i> Back to Directory
+                {% set back_url = '/employees/' ~ employee.id ~ '/view' if (employee and user.role in ['employee', 'intern']) else '/employees' %}
+                <a href="{{ back_url }}" class="text-xs font-semibold text-slate-500 hover:text-teal-700 transition-colors flex items-center">
+                    <i data-lucide="arrow-left" class="w-3.5 h-3.5 mr-1"></i> {{ 'Back to Profile' if (employee and user.role in ['employee', 'intern']) else 'Back to Directory' }}
                 </a>
             </div>
             <h2 class="text-lg sm:text-xl font-bold font-heading text-slate-900 tracking-tight mt-1">
@@ -78,7 +79,7 @@
                 <!-- Name -->
                 <div class="sm:col-span-2 lg:col-span-2">
                     <label for="name" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Full Name <span class="text-rose-500">*</span></label>
-                    <input type="text" name="name" id="name" value="{{ employee.name if employee else '' }}" required placeholder="e.g. John Doe"
+                    <input type="text" name="name" id="name" value="{{ employee.name|nz if employee else '' }}" required placeholder="e.g. John Doe"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
 
@@ -99,7 +100,7 @@
                         Personal Email Address <span class="text-rose-500">*</span>
                     </label>
                     <input type="email" name="personal_email" id="personal_email" 
-                        value="{{ employee.personal_email or employee.email if employee else '' }}" required placeholder="e.g. employee@personal.com"
+                        value="{{ (employee.personal_email or employee.email)|nz if employee else '' }}" required placeholder="e.g. employee@personal.com"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                     <p class="text-[11px] text-slate-500 mt-1">Default for login, credentials, and correspondence if work email is not yet issued.</p>
                 </div>
@@ -110,18 +111,18 @@
                         Company Work Email <span class="text-slate-400 font-normal lowercase">(optional)</span>
                     </label>
                     <input type="email" name="company_email" id="company_email" 
-                        value="{{ employee.company_email if employee else '' }}" placeholder="e.g. employee@company.com"
+                        value="{{ employee.company_email|nz if employee else '' }}" placeholder="e.g. employee@company.com"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                     <p class="text-[11px] text-teal-700 mt-1">Once added, employee MUST use this email to log in (personal email login will be deactivated).</p>
                 </div>
 
                 <!-- Hidden fallback for legacy scripts -->
-                <input type="hidden" name="email" id="email" value="{{ employee.email if employee else '' }}">
+                <input type="hidden" name="email" id="email" value="{{ employee.email|nz if employee else '' }}">
 
                 <!-- Phone Number -->
                 <div>
                     <label for="phone_number" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Phone Number</label>
-                    <input type="text" name="phone_number" id="phone_number" value="{{ employee.phone_number if employee else '' }}" placeholder="e.g. +91 9876543210"
+                    <input type="text" name="phone_number" id="phone_number" value="{{ employee.phone_number|nz if employee else '' }}" placeholder="e.g. +91 9876543210"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
 
@@ -129,7 +130,7 @@
                 {% if not employee %}
                 <div class="sm:col-span-2 lg:col-span-1">
                     <label for="password" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Initial Password <span class="text-rose-500">*</span></label>
-                    <input type="password" name="password" id="password" required minlength="6" placeholder="Minimum 6 characters"
+                    <input type="password" name="password" id="password" required minlength="8" pattern="(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{8,}" title="Password must be at least 8 characters and include uppercase, lowercase, a number, and a special character." placeholder="Min 8 chars (A-Z, a-z, 0-9, special)"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
                 {% endif %}
@@ -151,25 +152,25 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div class="sm:col-span-2 lg:col-span-4">
                     <label for="home_address" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Home Address</label>
-                    <input type="text" name="home_address" id="home_address" value="{{ employee.home_address if employee else '' }}" placeholder="Street address, flat / house number, area"
+                    <input type="text" name="home_address" id="home_address" value="{{ employee.home_address|nz if employee else '' }}" placeholder="Street address, flat / house number, area"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
 
                 <div class="sm:col-span-2 lg:col-span-2">
                     <label for="city" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">City</label>
-                    <input type="text" name="city" id="city" value="{{ employee.city if employee else '' }}" placeholder="e.g. Mumbai"
+                    <input type="text" name="city" id="city" value="{{ employee.city|nz if employee else '' }}" placeholder="e.g. Mumbai"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
 
                 <div>
                     <label for="state" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">State</label>
-                    <input type="text" name="state" id="state" value="{{ employee.state if employee else '' }}" placeholder="e.g. Maharashtra"
+                    <input type="text" name="state" id="state" value="{{ employee.state|nz if employee else '' }}" placeholder="e.g. Maharashtra"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
 
                 <div>
                     <label for="country" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Country</label>
-                    <input type="text" name="country" id="country" value="{{ employee.country if employee else '' }}" placeholder="e.g. India"
+                    <input type="text" name="country" id="country" value="{{ employee.country|nz if employee else '' }}" placeholder="e.g. India"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
             </div>
@@ -290,16 +291,46 @@
                 <!-- Qualification -->
                 <div>
                     <label for="qualification" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Qualification</label>
-                    <input type="text" name="qualification" id="qualification" value="{{ employee.qualification if employee else '' }}" placeholder="e.g. B.Tech Computer Science"
+                    <input type="text" name="qualification" id="qualification" value="{{ employee.qualification|nz if employee else '' }}" placeholder="e.g. B.Tech Computer Science"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
 
                 <!-- Experience -->
                 <div>
                     <label for="experience" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Prior Experience</label>
-                    <input type="text" name="experience" id="experience" value="{{ employee.experience if employee else '' }}" placeholder="e.g. 5 Years"
+                    <input type="text" name="experience" id="experience" value="{{ employee.experience|nz if employee else '' }}" placeholder="e.g. 5 Years"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
+
+                {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] and user.id != (employee.id if employee else None) %}
+                <!-- Reporting Manager -->
+                <div id="reporting_manager_wrapper" class="{% if employee and employee.role in ['super_admin', 'admin'] %}hidden{% endif %}">
+                    <label for="reporting_manager_id" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Reporting Manager</label>
+                    <select name="reporting_manager_id" id="reporting_manager_id" data-custom-select="true"
+                        class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
+                        <option value="">Auto (Department Manager Fallback)</option>
+                        {% for mgr in manager_options or [] %}
+                        <option value="{{ mgr.id }}" data-role="{{ mgr.role }}" data-rank="{{ get_role_rank(mgr.role) }}" {% if employee and employee.reporting_manager_id == mgr.id %}selected{% endif %}>
+                            {{ mgr.name }} ({{ mgr.role|replace('_', ' ')|title }}{% if mgr.department %} • {{ mgr.department.name }}{% endif %})
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <!-- Assigned HR -->
+                <div id="assigned_hr_wrapper" class="{% if employee and employee.role in ['super_admin', 'admin'] %}hidden{% endif %}">
+                    <label for="assigned_hr_id" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Assigned HR</label>
+                    <select name="assigned_hr_id" id="assigned_hr_id" data-custom-select="true"
+                        class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
+                        <option value="">Auto (Resolve by Zone / All-Zone HR)</option>
+                        {% for hr_u in hr_options or [] %}
+                        <option value="{{ hr_u.id }}" data-role="{{ hr_u.role }}" {% if employee and employee.assigned_hr_id == hr_u.id %}selected{% endif %}>
+                            {{ hr_u.name }} ({{ hr_u.zone.name if hr_u.zone else 'All Zones' }})
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endif %}
             </div>
 
             <!-- HR Zonal Access Scope (Only applicable for HR role) -->
@@ -378,17 +409,17 @@
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                     <label for="aadhar_number" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Aadhaar Card Number</label>
-                    <input type="text" name="aadhar_number" id="aadhar_number" value="{{ employee.aadhar_number if employee else '' }}" placeholder="12-digit Aadhaar number"
+                    <input type="text" name="aadhar_number" id="aadhar_number" value="{{ employee.aadhar_number|nz if employee else '' }}" placeholder="12-digit Aadhaar number"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
                 <div>
                     <label for="pan_number" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">PAN Card Number</label>
-                    <input type="text" name="pan_number" id="pan_number" value="{{ employee.pan_number if employee else '' }}" placeholder="10-digit alphanumeric PAN"
+                    <input type="text" name="pan_number" id="pan_number" value="{{ employee.pan_number|nz if employee else '' }}" placeholder="10-digit alphanumeric PAN"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono uppercase focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
                 <div>
                     <label for="uan_number" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">PF / UAN Number</label>
-                    <input type="text" name="uan_number" id="uan_number" value="{{ employee.uan_number if employee else '' }}" placeholder="12-digit PF / UAN (e.g. 100982348123)"
+                    <input type="text" name="uan_number" id="uan_number" value="{{ employee.uan_number|nz if employee else '' }}" placeholder="12-digit PF / UAN (e.g. 100982348123)"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
             </div>
@@ -409,17 +440,17 @@
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                     <label for="emergency_contact_name" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Contact Person Name</label>
-                    <input type="text" name="emergency_contact_name" id="emergency_contact_name" value="{{ employee.emergency_contact_name if employee else '' }}" placeholder="e.g. Jane Doe"
+                    <input type="text" name="emergency_contact_name" id="emergency_contact_name" value="{{ employee.emergency_contact_name|nz if employee else '' }}" placeholder="e.g. Jane Doe"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
                 <div>
                     <label for="emergency_contact_relation" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Relationship</label>
-                    <input type="text" name="emergency_contact_relation" id="emergency_contact_relation" value="{{ employee.emergency_contact_relation if employee else '' }}" placeholder="e.g. Spouse / Parent"
+                    <input type="text" name="emergency_contact_relation" id="emergency_contact_relation" value="{{ employee.emergency_contact_relation|nz if employee else '' }}" placeholder="e.g. Spouse / Parent"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
                 <div>
                     <label for="emergency_contact" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Emergency Phone</label>
-                    <input type="text" name="emergency_contact" id="emergency_contact" value="{{ employee.emergency_contact if employee else '' }}" placeholder="e.g. +91 9876543210"
+                    <input type="text" name="emergency_contact" id="emergency_contact" value="{{ employee.emergency_contact|nz if employee else '' }}" placeholder="e.g. +91 9876543210"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
             </div>
@@ -440,17 +471,17 @@
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                     <label for="bank_name" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Bank Name</label>
-                    <input type="text" name="bank_name" id="bank_name" value="{{ employee.bank_name if employee else '' }}" placeholder="e.g. HDFC Bank"
+                    <input type="text" name="bank_name" id="bank_name" value="{{ employee.bank_name|nz if employee else '' }}" placeholder="e.g. HDFC Bank"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
                 <div>
                     <label for="account_number" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Account Number</label>
-                    <input type="text" name="account_number" id="account_number" value="{{ employee.account_number if employee else '' }}" placeholder="e.g. 50100012345678"
+                    <input type="text" name="account_number" id="account_number" value="{{ employee.account_number|nz if employee else '' }}" placeholder="e.g. 50100012345678"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
                 <div>
                     <label for="ifsc_code" class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">IFSC Code</label>
-                    <input type="text" name="ifsc_code" id="ifsc_code" value="{{ employee.ifsc_code if employee else '' }}" placeholder="e.g. HDFC0001234"
+                    <input type="text" name="ifsc_code" id="ifsc_code" value="{{ employee.ifsc_code|nz if employee else '' }}" placeholder="e.g. HDFC0001234"
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono uppercase focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                 </div>
             </div>
@@ -499,7 +530,7 @@
 
         <!-- Action Submit Bar -->
         <div class="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3 pt-3 pb-8">
-            <a href="/employees" class="w-full sm:w-auto text-center px-4 py-2.5 border border-slate-300 rounded-lg text-xs sm:text-sm font-semibold text-slate-700 bg-white hover:bg-slate-50 transition-colors shadow-xs">
+            <a href="{{ '/employees/' ~ employee.id ~ '/view' if (employee and user.role in ['employee', 'intern']) else '/employees' }}" class="w-full sm:w-auto text-center px-4 py-2.5 border border-slate-300 rounded-lg text-xs sm:text-sm font-semibold text-slate-700 bg-white hover:bg-slate-50 transition-colors shadow-xs">
                 Cancel
             </a>
             <button type="submit" class="w-full sm:w-auto justify-center px-5 py-2.5 rounded-lg text-xs sm:text-sm font-semibold text-white bg-teal-700 hover:bg-teal-800 shadow-xs transition-colors flex items-center">
@@ -613,14 +644,76 @@
 
         const roleSelect = document.getElementById('role');
         const hrScopeBox = document.getElementById('hr_zone_scope_container');
-        if (roleSelect && hrScopeBox) {
+        const mgrSelect = document.getElementById('reporting_manager_id');
+        const hrSelect = document.getElementById('assigned_hr_id');
+        const ROLE_RANKS = { super_admin: 100, admin: 80, hr_admin: 60, hr: 50, manager: 40, employee: 20, intern: 10 };
+
+        function syncAssignmentDropdownsForRole(selectedRole) {
+            const targetRole = (selectedRole || 'employee').trim().toLowerCase();
+            const targetRank = ROLE_RANKS[targetRole] || 20;
+            const isTopAdmin = targetRole === 'super_admin' || targetRole === 'admin';
+            const mgrWrapper = document.getElementById('reporting_manager_wrapper');
+            const hrWrapper = document.getElementById('assigned_hr_wrapper');
+
+            if (mgrWrapper) mgrWrapper.classList.toggle('hidden', isTopAdmin);
+            if (hrWrapper) hrWrapper.classList.toggle('hidden', isTopAdmin);
+
+            if (mgrSelect) {
+                if (isTopAdmin) {
+                    mgrSelect.value = '';
+                } else {
+                    let resetMgr = false;
+                    Array.from(mgrSelect.options).forEach(opt => {
+                        if (!opt.value) return;
+                        const optRole = (opt.dataset.role || '').toLowerCase();
+                        const optRank = parseInt(opt.dataset.rank || '0', 10);
+                        const allowed = optRank > targetRank || (targetRole === 'manager' && optRole === 'manager');
+                        opt.hidden = !allowed;
+                        opt.disabled = !allowed;
+                        if (!allowed && opt.selected) {
+                            resetMgr = true;
+                        }
+                    });
+                    if (resetMgr) {
+                        mgrSelect.value = '';
+                    }
+                }
+            }
+
+            if (hrSelect) {
+                if (isTopAdmin) {
+                    hrSelect.value = '';
+                } else {
+                    let resetHr = false;
+                    Array.from(hrSelect.options).forEach(opt => {
+                        if (!opt.value) return;
+                        const optRole = (opt.dataset.role || '').toLowerCase();
+                        const allowed = targetRole === 'hr' ? optRole === 'hr_admin' : (optRole === 'hr' || optRole === 'hr_admin');
+                        opt.hidden = !allowed;
+                        opt.disabled = !allowed;
+                        if (!allowed && opt.selected) {
+                            resetHr = true;
+                        }
+                    });
+                    if (resetHr) {
+                        hrSelect.value = '';
+                    }
+                }
+            }
+        }
+
+        if (roleSelect) {
+            syncAssignmentDropdownsForRole(roleSelect.value);
             roleSelect.addEventListener('change', () => {
                 const val = roleSelect.value;
-                if (val === 'hr' || val === 'hr_admin') {
-                    hrScopeBox.classList.remove('hidden');
-                } else {
-                    hrScopeBox.classList.add('hidden');
+                if (hrScopeBox) {
+                    if (val === 'hr' || val === 'hr_admin') {
+                        hrScopeBox.classList.remove('hidden');
+                    } else {
+                        hrScopeBox.classList.add('hidden');
+                    }
                 }
+                syncAssignmentDropdownsForRole(val);
             });
         }
     });

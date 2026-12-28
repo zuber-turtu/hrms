@@ -209,6 +209,22 @@ sudo -u hrms /var/www/hrms/venv/bin/pip install --upgrade pip
 sudo -u hrms /var/www/hrms/venv/bin/pip install -r /var/www/hrms/requirements.txt
 ```
 
+### 4.3 Install LibreOffice Writer for Official HR Letter PDF Export
+HRMS converts uploaded `.docx` letter templates directly to pixel-perfect PDFs (preserving 100% of company logos, headers, tables, and layouts). On Linux servers, install LibreOffice Writer and standard fonts once:
+
+```bash
+# Ubuntu / Debian
+sudo apt update
+sudo apt install -y libreoffice-writer fonts-liberation fonts-dejavu
+
+# Verify installation
+soffice --version
+```
+*(On Amazon Linux / RHEL / CentOS, run `sudo dnf install -y libreoffice-writer`.)*
+
+* **Storage:** Uploaded `.docx` templates are stored privately in S3 under `letter_templates/` (`s3://letter_templates/...`), and finalized issued letter PDFs are saved privately under `documents/` (`s3://documents/...`).
+* **Usage:** Open **Administration → Letter Templates** (`/letters/templates`) to upload `.docx` templates and download the **Variables Guide (PDF)**, then generate/preview/issue letters from any employee's **Documents & KYC** tab (`/employees/{id}/view`).
+
 ---
 
 ## Step 5: Configure Production Environment (`.env`)
@@ -436,11 +452,57 @@ Expected output:
 3. Confirm the upload completes and click **View**.
 4. Log into your **AWS S3 Console** and confirm the document appears in the `documents/` folder.
 
+### 8.4 Verify API Docs Are Disabled & Password Policy
+Confirm `/openapi.json` and `/docs` are not exposed:
+```bash
+curl -i https://hrms.yourcompany.com/openapi.json
+# Expected: HTTP/2 404 ({"detail":"Not Found"})
+```
+*(In `main.py`, `docs_url=None`, `redoc_url=None`, and `openapi_url=None` are disabled unconditionally. All new/reset/changed passwords also enforce the 8-character complexity rule: uppercase, lowercase, number, and special character.)*
+
 ---
 
-## Step 9: Automated Maintenance & Backups
+## Step 9: Mobile App & Push Notifications (EAS + Firebase FCM V1)
 
-### 9.1 Automated Daily MySQL Backups
+The backend ([notification_service.py](app/services/notification_service.py)) dispatches mobile push notifications via `https://exp.host/--/api/v2/push/send`. Ensure your production server has **outbound HTTPS access** to `exp.host` (no extra `.env` key is required on the backend).
+
+### 9.1 Point Mobile App to Production API
+Update `Application/src/constants/env.ts` to use your live production domain:
+```ts
+export const API_BASE_URL = 'https://hrms.yourcompany.com/api/v1';
+```
+
+### 9.2 Configure Firebase (Android FCM V1)
+1. In the **Firebase Console**, create/open your project and click **Add app → Android**.
+2. Enter your Android package name (e.g. `com.yourcompany.hrms`) and download **`google-services.json`** into `Application/google-services.json`.
+3. In Firebase **Project Settings → Service accounts**, click **Generate new private key** to download the FCM V1 service account `.json` file (keep it outside the repo).
+
+### 9.3 Update `Application/app.json`
+Ensure `expo.android.package`, `expo.android.googleServicesFile`, and `expo.extra.eas.projectId` are set in `Application/app.json`:
+```json
+"android": {
+  "package": "com.yourcompany.hrms",
+  "googleServicesFile": "./google-services.json",
+  ...
+}
+```
+
+### 9.4 Upload FCM Key & Build with EAS
+From `Application/` (pass `$env:EAS_NO_VCS=1` in PowerShell if `Application/` is gitignored):
+```powershell
+$env:EAS_NO_VCS=1
+npx eas-cli login
+npx eas-cli credentials --platform android   # Select profile -> Push Notifications (FCM V1) -> upload Service Account JSON
+npx eas-cli build --profile preview --platform android   # Or --profile production for Play Store .aab
+```
+> [!IMPORTANT]
+> Do not use **Expo Go** on Android to test remote push notifications (Android SDK 53+ Expo Go does not support remote push). Install the EAS **preview** (`.apk`) or **production** build on a physical device, sign in, allow notifications, swipe the app closed, and trigger an HR action (e.g., leave approval or KYC verification) from the web portal to verify OS-level delivery.
+
+---
+
+## Step 10: Automated Maintenance & Backups
+
+### 10.1 Automated Daily MySQL Backups
 Create backup directory and script:
 ```bash
 sudo mkdir -p /var/backups/hrms_mysql
@@ -469,7 +531,7 @@ sudo chmod +x /usr/local/bin/backup_hrms_mysql.sh
 (crontab -l 2>/dev/null; echo "0 2 * * * /usr/local/bin/backup_hrms_mysql.sh") | crontab -
 ```
 
-### 9.2 Zero-Downtime Rolling Application Updates
+### 10.2 Zero-Downtime Rolling Application Updates
 When pulling updates from GitHub to your live production server:
 ```bash
 cd /var/www/hrms

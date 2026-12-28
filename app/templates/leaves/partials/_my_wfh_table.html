@@ -117,7 +117,7 @@
 
                         <!-- Actions -->
                         <td class="px-5 py-3.5 whitespace-nowrap text-right font-medium">
-                            {% if w.status in ['pending', 'approved'] and not w.is_direct_allocation %}
+                            {% if w.status in ['pending', 'approved'] and not w.is_direct_allocation and w.start_date >= today %}
                             <form method="POST" action="/leaves/wfh/{{ w.id }}/cancel" onsubmit="return confirm('Are you sure you want to cancel this WFH request?');" class="inline">
                                 <button type="submit" class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-all active:scale-95 cursor-pointer shadow-2xs">
                                     <i data-lucide="x" class="w-3 h-3 mr-1"></i> Cancel
@@ -137,7 +137,7 @@
                             </div>
                             <h4 class="text-sm font-bold text-slate-900 font-heading">No WFH Requests Found</h4>
                             <p class="text-xs text-slate-500 mt-1 max-w-sm mx-auto">You haven't submitted any matching remote work requests for {{ selected_year }}.</p>
-                            <button onclick="openApplyWfhModal()" class="mt-3 inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-[#008080] hover:bg-[#006666] shadow-sm transition-all cursor-pointer">
+                            <button onclick="openRequestWfhModal()" class="mt-3 inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-[#008080] hover:bg-[#006666] shadow-sm transition-all cursor-pointer">
                                 <i data-lucide="plus" class="w-3.5 h-3.5 mr-1.5"></i> Request WFH Now
                             </button>
                         </td>
@@ -152,7 +152,7 @@
         {% set page_data = my_wfh_page %}
         {% set target_id = "#myWfhTableContainer" %}
         {% set url_path = "/leaves" %}
-        {% set include_inputs = "#wfh-search, #wfh-status-filter, input[name='tab']" %}
+        {% set include_inputs = "#wfh-search, #wfh-status-filter, #wfh-date-filter, #wfh-month-filter, #wfh-year-filter, input[name='tab']" %}
         {% set entity_label = "WFH requests" %}
         {% include "partials/_pagination.html" %}
     {% endif %}

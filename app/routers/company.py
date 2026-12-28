@@ -1,7 +1,7 @@
 import json
 import html
 import httpx
-from fastapi import APIRouter, Depends, Request, Form, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Request, Form, HTTPException, status
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse
 from sqlalchemy.orm import Session
 from typing import Optional, List, Dict, Any
@@ -9,14 +9,11 @@ from urllib.parse import quote_plus
 
 from app.database import get_db
 from app.models.employee import Employee
-from app.models.company import Company, OfficeLocation, CompanyZone
+from app.models.company import Company, OfficeLocation, CompanyZone, CompanyHoliday
 from app.models.audit import AuditLog
 from app.dependencies import require_auth, RoleChecker
 from app.templates_config import templates
 from app.utils.permissions import (
-    AVAILABLE_PERMISSIONS,
-    get_company_permissions,
-    has_role_permission,
     can_manage_employee,
     can_assign_role,
     assert_can_manage_employee,
@@ -32,12 +29,8 @@ allow_admin_only = RoleChecker(["super_admin", "admin"])
 
 def require_company_settings_access(
     current_user: Employee = Depends(require_auth),
-    db: Session = Depends(get_db),
 ) -> Employee:
-    if current_user.role in ["super_admin", "admin", "hr", "hr_admin"] or getattr(current_user, "is_super_admin", False):
-        return current_user
-    company = db.query(Company).first()
-    if has_role_permission(company, current_user.role, "company_settings"):
+    if current_user.role in ["super_admin", "admin", "hr_admin"] or getattr(current_user, "is_super_admin", False):
         return current_user
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
@@ -62,12 +55,12 @@ async def company_profile(
         .all()
     )
 
-    permissions_matrix = get_company_permissions(company)
     locations = get_active_office_locations(db, company)
     
     # Fetch operating zones and employee counts per zone
     zones = db.query(CompanyZone).order_by(CompanyZone.id.asc()).all()
     zone_counts = {z.id: db.query(Employee).filter(Employee.zone_id == z.id).count() for z in zones}
+    holidays = db.query(CompanyHoliday).order_by(CompanyHoliday.date.asc()).all()
 
     dept_set = set()
     for emp in employees:
@@ -88,8 +81,7 @@ async def company_profile(
             "locations": locations,
             "zones": zones,
             "zone_counts": zone_counts,
-            "available_permissions": AVAILABLE_PERMISSIONS,
-            "permissions_matrix": permissions_matrix,
+            "holidays": holidays,
         }
     )
 
@@ -111,6 +103,7 @@ async def update_company_profile(
     currency_symbol: Optional[str] = Form(None),
     currency_code: Optional[str] = Form(None),
     working_days_per_month: Optional[int] = Form(None),
+    week_off_days: Optional[List[str]] = Form(None),
     standard_hours_per_day: Optional[float] = Form(None),
     half_day_threshold_hours: Optional[float] = Form(None),
     lunch_break_hours: Optional[float] = Form(None),
@@ -125,8 +118,14 @@ async def update_company_profile(
     geofence_enabled: Optional[bool] = Form(False),
     geofence_strict_mode: Optional[bool] = Form(False),
     db: Session = Depends(get_db),
-    current_user: Employee = Depends(allow_admin_only),
+    current_user: Employee = Depends(require_company_settings_access),
 ):
+    if current_user.role == "hr_admin" and section != "schedule":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="HR Admin can only update Work Shift & Lunch schedule settings.",
+        )
+
     company = db.query(Company).first()
     if not company:
         company = Company()
@@ -204,6 +203,11 @@ async def update_company_profile(
     if section == "schedule" or section is None:
         if working_days_per_month is not None:
             company.working_days_per_month = working_days_per_month
+        if week_off_days is not None:
+            valid_days = sorted({d.strip() for d in week_off_days if d.strip() in {"0", "1", "2", "3", "4", "5", "6"}})
+            company.week_off_days = ",".join(valid_days)
+        elif section == "schedule":
+            company.week_off_days = ""
         if standard_hours_per_day is not None:
             company.standard_hours_per_day = standard_hours_per_day
         if half_day_threshold_hours is not None:
@@ -264,22 +268,6 @@ async def update_company_profile(
             company.geofence_strict_mode = bool(geofence_strict_mode)
         if section == "geofence":
             msg = "Office geofencing & perimeter settings updated successfully"
-
-    if section == "permissions":
-        form_data = await request.form()
-        current_matrix = get_company_permissions(company)
-        
-        for role in ["admin", "hr", "hr_admin", "manager", "employee", "intern"]:
-            if role not in current_matrix:
-                current_matrix[role] = {}
-            for perm in AVAILABLE_PERMISSIONS:
-                k = perm["key"]
-                form_key = f"perm_{role}_{k}"
-                is_checked = bool(form_key in form_data and form_data[form_key] in ["true", "1", "on", "yes"])
-                current_matrix[role][k] = is_checked
-
-        company.role_permissions = json.dumps(current_matrix)
-        msg = "Dynamic role permissions matrix updated successfully"
 
     db.commit()
 
@@ -840,6 +828,102 @@ async def delete_company_zone(
 
     return RedirectResponse(
         url=f"/company/profile?tab=zones&success={quote_plus(f'Operating Zone «{zone_name}» has been deleted successfully')}",
+        status_code=302,
+    )
+
+
+@router.post("/holidays/add")
+async def add_company_holiday(
+    background_tasks: BackgroundTasks,
+    name: str = Form(...),
+    holiday_date: str = Form(...),
+    zone_id: Optional[str] = Form(None),
+    is_optional: Optional[str] = Form(None),
+    db: Session = Depends(get_db),
+    current_user: Employee = Depends(require_company_settings_access),
+):
+    import datetime
+    clean_name = name.strip()
+    if not clean_name:
+        return RedirectResponse(
+            url=f"/company/profile?tab=holidays&error={quote_plus('Holiday name is required.')}",
+            status_code=302,
+        )
+    try:
+        parsed_date = datetime.date.fromisoformat(holiday_date.strip())
+    except ValueError:
+        return RedirectResponse(
+            url=f"/company/profile?tab=holidays&error={quote_plus('Invalid holiday date format.')}",
+            status_code=302,
+        )
+
+    parsed_zone_id = int(zone_id) if zone_id and zone_id.strip().isdigit() else None
+    optional_flag = str(is_optional).lower() in ("true", "1", "on", "yes") if is_optional else False
+
+    holiday = CompanyHoliday(
+        name=clean_name,
+        date=parsed_date,
+        zone_id=parsed_zone_id,
+        is_optional=optional_flag,
+    )
+    db.add(holiday)
+    db.commit()
+    db.refresh(holiday)
+
+    db.add(AuditLog(
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        action="CREATE_COMPANY_HOLIDAY",
+        entity="CompanyHoliday",
+        entity_id=holiday.id,
+        new_value=f"{clean_name} ({parsed_date})",
+    ))
+    db.commit()
+
+    refunded_leaves = 0
+    if not holiday.is_optional:
+        from app.routers.leaves import reconcile_leaves_for_new_holiday
+        refunded_leaves = reconcile_leaves_for_new_holiday(db, holiday, background_tasks)
+
+    msg = f'Holiday «{clean_name}» added successfully.'
+    if refunded_leaves > 0:
+        msg += f' {refunded_leaves} overlapping leave(s) were automatically adjusted/refunded.'
+
+    return RedirectResponse(
+        url=f"/company/profile?tab=holidays&success={quote_plus(msg)}",
+        status_code=302,
+    )
+
+
+@router.post("/holidays/{holiday_id}/delete")
+async def delete_company_holiday(
+    holiday_id: int,
+    db: Session = Depends(get_db),
+    current_user: Employee = Depends(require_company_settings_access),
+):
+    holiday = db.query(CompanyHoliday).filter(CompanyHoliday.id == holiday_id).first()
+    if not holiday:
+        return RedirectResponse(
+            url=f"/company/profile?tab=holidays&error={quote_plus('Holiday not found.')}",
+            status_code=302,
+        )
+
+    h_label = f"{holiday.name} ({holiday.date})"
+    db.delete(holiday)
+    db.commit()
+
+    db.add(AuditLog(
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        action="DELETE_COMPANY_HOLIDAY",
+        entity="CompanyHoliday",
+        entity_id=holiday_id,
+        old_value=h_label,
+    ))
+    db.commit()
+
+    return RedirectResponse(
+        url=f"/company/profile?tab=holidays&success={quote_plus(f'Holiday «{h_label}» deleted.')}",
         status_code=302,
     )
 

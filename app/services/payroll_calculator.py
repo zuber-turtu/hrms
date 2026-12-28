@@ -1,21 +1,33 @@
 import io
 import zipfile
 import datetime
-from typing import Optional, List, Dict, Any
+import calendar
+from typing import Optional, List, Dict, Any, Set
 from sqlalchemy.orm import Session
-from sqlalchemy import extract
+from sqlalchemy import extract, or_
 
 from app.models.employee import Employee
 from app.models.attendance import Attendance
-from app.models.company import Company
+from app.models.company import Company, CompanyHoliday
 from app.models.payroll import Payslip
 from app.models.audit import AuditLog
+from app.models.leave import LeaveApplication, LeaveType
 from app.services.pdf_generator import generate_payslip_pdf
 from app.services.formatters import get_payslip_pdf_filename, get_month_name
+from app.services.notification_service import notify_payslip_published
 from app.config import settings
 from app.utils.timezone import get_ist_today
 from app.utils.permissions import can_manage_employee
 
+
+def get_company_week_offs(company: Optional[Company]) -> Set[int]:
+    """Return set of Python weekday ints (0=Mon..6=Sun) configured as paid week-offs."""
+    raw = getattr(company, "week_off_days", None) if company else None
+    if raw is None:
+        return {5, 6}
+    if not str(raw).strip():
+        return set()
+    return {int(x.strip()) for x in str(raw).split(",") if x.strip() in {"0", "1", "2", "3", "4", "5", "6"}}
 
 
 def calculate_pro_rata(amount: float, days_worked: float, payable_days: int) -> float:
@@ -24,58 +36,160 @@ def calculate_pro_rata(amount: float, days_worked: float, payable_days: int) -> 
     return round(amount * (days_worked / payable_days), 2)
 
 
-def generate_draft_payslip(db: Session, employee_id: int, month: int, year: int) -> Optional[dict]:
-    employee = db.query(Employee).filter(Employee.id == employee_id).first()
-    if not employee or employee.role == "super_admin":
-        return None
+def compute_payroll_breakdown(
+    db: Session,
+    employee: Employee,
+    month: int,
+    year: int,
+    company: Optional[Company] = None,
+) -> Dict[str, Any]:
+    """
+    Compute transparent day-by-day payroll credit breakdown for (employee, month, year):
+    - payable_days: calendar days in the month (28/29/30/31)
+    - active employment window: max(month_start, employee.joining_date) .. month_end
+    - respects attendance hours vs half_day_threshold_hours (1.0 or 0.5),
+      paid leaves (1.0 or 0.5), unpaid LWP (deducts 1.0 or 0.5), and paid week-offs.
+    """
+    if company is None:
+        company = db.query(Company).first()
 
-    company = db.query(Company).first()
-    working_days = company.working_days_per_month if company and company.working_days_per_month else settings.COMPANY_WORKING_DAYS_PER_MONTH
-    payable_days = working_days
-
-    # Calculate days worked based on attendance
-    attendances = db.query(Attendance).filter(
-        Attendance.employee_id == employee_id,
-        extract('month', Attendance.date) == month,
-        extract('year', Attendance.date) == year
-    ).all()
-
-    # Count distinct days attended
-    distinct_dates = set([a.date for a in attendances if a.date])
-
-    # Factor in approved paid leaves for this month
-    from app.models.leave import LeaveApplication, LeaveType
-    import calendar
     num_days = calendar.monthrange(year, month)[1]
     start_of_month = datetime.date(year, month, 1)
     end_of_month = datetime.date(year, month, num_days)
+    today = get_ist_today()
 
-    approved_paid_leaves = (
+    half_day_threshold = (
+        company.half_day_threshold_hours
+        if company and company.half_day_threshold_hours
+        else settings.COMPANY_HALF_DAY_HOURS
+    )
+    week_offs = get_company_week_offs(company)
+
+    # Mandatory company holidays for the employee's zone (or global) in this month
+    holiday_q = db.query(CompanyHoliday.date).filter(
+        CompanyHoliday.date >= start_of_month,
+        CompanyHoliday.date <= end_of_month,
+        CompanyHoliday.is_optional == False,
+    )
+    if employee.zone_id:
+        holiday_q = holiday_q.filter(or_(CompanyHoliday.zone_id == None, CompanyHoliday.zone_id == employee.zone_id))
+    else:
+        holiday_q = holiday_q.filter(CompanyHoliday.zone_id == None)
+    holiday_dates: Set[datetime.date] = {row[0] for row in holiday_q.all()}
+
+    # Attendance records for the month
+    attendances = db.query(Attendance).filter(
+        Attendance.employee_id == employee.id,
+        extract('month', Attendance.date) == month,
+        extract('year', Attendance.date) == year,
+    ).all()
+
+    att_by_day: Dict[datetime.date, float] = {}
+    for a in attendances:
+        if not a.date:
+            continue
+        if a.check_in and a.check_out:
+            hrs = max(0.0, (a.check_out - a.check_in).total_seconds() / 3600.0)
+            att_by_day[a.date] = att_by_day.get(a.date, 0.0) + hrs
+        elif a.check_in:
+            # Overridden or active today punch counts as full day; unclosed past punch counts as half-day
+            hrs = half_day_threshold if (a.is_overridden or a.date == today) else (half_day_threshold * 0.5)
+            att_by_day[a.date] = att_by_day.get(a.date, 0.0) + hrs
+
+    # Approved leaves overlapping this month
+    approved_leaves = (
         db.query(LeaveApplication)
         .join(LeaveType, LeaveApplication.leave_type_id == LeaveType.id)
         .filter(
-            LeaveApplication.employee_id == employee_id,
+            LeaveApplication.employee_id == employee.id,
             LeaveApplication.status == "approved",
-            LeaveType.is_paid == True,
             LeaveApplication.start_date <= end_of_month,
             LeaveApplication.end_date >= start_of_month,
         )
         .all()
     )
 
-    for app in approved_paid_leaves:
+    paid_leave_by_day: Dict[datetime.date, float] = {}
+    unpaid_leave_by_day: Dict[datetime.date, float] = {}
+    for app in approved_leaves:
+        is_paid = bool(app.leave_type.is_paid) if app.leave_type else True
+        day_amt = 0.5 if app.is_half_day else 1.0
         overlap_start = max(app.start_date, start_of_month)
         overlap_end = min(app.end_date, end_of_month)
-        if overlap_start <= overlap_end:
-            cur = overlap_start
-            while cur <= overlap_end:
-                distinct_dates.add(cur)
-                cur += datetime.timedelta(days=1)
+        cur = overlap_start
+        while cur <= overlap_end:
+            target_map = paid_leave_by_day if is_paid else unpaid_leave_by_day
+            target_map[cur] = min(1.0, target_map.get(cur, 0.0) + day_amt)
+            cur += datetime.timedelta(days=1)
 
-    days_worked = float(len(distinct_dates))
+    joining = employee.joining_date
+    active_start = max(start_of_month, joining) if joining else start_of_month
 
-    # Cap days worked at payable days
-    days_worked = min(days_worked, float(payable_days))
+    attended_days = 0.0
+    paid_leave_days = 0.0
+    week_off_days_paid = 0.0
+    holiday_days_paid = 0.0
+    unpaid_leave_days = 0.0
+    total_days_worked = 0.0
+
+    cur = start_of_month
+    while cur <= end_of_month:
+        if cur < active_start:
+            cur += datetime.timedelta(days=1)
+            continue
+
+        hrs = att_by_day.get(cur)
+        att_credit = 0.0
+        if hrs is not None:
+            att_credit = 1.0 if hrs >= half_day_threshold else 0.5
+
+        paid_lv = paid_leave_by_day.get(cur, 0.0)
+        unpaid_lv = unpaid_leave_by_day.get(cur, 0.0)
+        is_week_off = cur.weekday() in week_offs
+        is_holiday = cur in holiday_dates
+
+        if att_credit > 0 or paid_lv > 0:
+            effective_unpaid = max(0.0, unpaid_lv - att_credit)
+            max_allowed = max(0.0, 1.0 - effective_unpaid)
+            day_credit = min(max_allowed, att_credit + paid_lv)
+            attended_days += min(att_credit, day_credit)
+            paid_leave_days += max(0.0, day_credit - min(att_credit, day_credit))
+            total_days_worked += day_credit
+            if effective_unpaid > 0:
+                unpaid_leave_days += effective_unpaid
+        elif unpaid_lv > 0:
+            unpaid_leave_days += unpaid_lv
+        elif is_week_off:
+            week_off_days_paid += 1.0
+            total_days_worked += 1.0
+        elif is_holiday:
+            holiday_days_paid += 1.0
+            total_days_worked += 1.0
+
+        cur += datetime.timedelta(days=1)
+
+    total_days_worked = min(round(total_days_worked, 1), float(num_days))
+
+    return {
+        "payable_days": num_days,
+        "days_worked": total_days_worked,
+        "attended_days": round(attended_days, 1),
+        "paid_leave_days": round(paid_leave_days, 1),
+        "week_off_days_paid": round(week_off_days_paid, 1),
+        "holiday_days_paid": round(holiday_days_paid, 1),
+        "unpaid_leave_days": round(unpaid_leave_days, 1),
+    }
+
+
+def generate_draft_payslip(db: Session, employee_id: int, month: int, year: int) -> Optional[dict]:
+    employee = db.query(Employee).filter(Employee.id == employee_id).first()
+    if not employee or employee.role == "super_admin":
+        return None
+
+    company = db.query(Company).first()
+    breakdown = compute_payroll_breakdown(db, employee, month, year, company)
+    payable_days = breakdown["payable_days"]
+    days_worked = breakdown["days_worked"]
 
     base_salary = employee.base_salary or 0.0
     hra = employee.hra or 0.0
@@ -83,13 +197,13 @@ def generate_draft_payslip(db: Session, employee_id: int, month: int, year: int)
     pf_deduction = employee.pf_deduction or 0.0
     tax_deduction = employee.tax_deduction or 0.0
 
-    # Pro rata logic
+    # Earnings prorated by days_worked / payable_days; statutory PF & TDS remain fixed monthly when days_worked > 0
     basic = calculate_pro_rata(base_salary, days_worked, payable_days)
     hra_val = calculate_pro_rata(hra, days_worked, payable_days)
     allowances = calculate_pro_rata(custom_allowances, days_worked, payable_days)
 
-    pf = calculate_pro_rata(pf_deduction, days_worked, payable_days)
-    tax = calculate_pro_rata(tax_deduction, days_worked, payable_days)
+    pf = round(pf_deduction, 2) if days_worked > 0 else 0.0
+    tax = round(tax_deduction, 2) if days_worked > 0 else 0.0
 
     net_salary = round(basic + hra_val + allowances - pf - tax, 2)
 
@@ -164,7 +278,16 @@ def bulk_generate_payslips(
                             existing.allowances = draft_data["allowances"]
                             existing.pf = draft_data["pf"]
                             existing.tax = draft_data["tax"]
-                            existing.net_salary = draft_data["net_salary"]
+                            existing.net_salary = round(
+                                draft_data["basic"]
+                                + draft_data["hra"]
+                                + draft_data["allowances"]
+                                + (existing.bonus or 0.0)
+                                - draft_data["pf"]
+                                - draft_data["tax"]
+                                - (existing.other_deductions or 0.0),
+                                2,
+                            )
                             existing.generated_on = get_ist_today()
                             updated_count += 1
                     else:
@@ -254,6 +377,9 @@ def bulk_update_payslip_status(
         updated_count += 1
 
     db.commit()
+    if new_status in ["finalized", "paid"]:
+        for p in payslips:
+            notify_payslip_published(db, p)
 
     if actor and updated_count > 0:
         audit = AuditLog(

@@ -143,10 +143,22 @@ templates.env.globals["get_company"] = get_global_company
 templates.env.globals["app_settings"] = settings
 templates.env.globals["app_year"] = settings.APP_COPYRIGHT_YEAR or get_ist_today().year
 templates.env.globals["get_today"] = get_ist_today
+templates.env.globals["get_ist_today"] = get_ist_today
 templates.env.globals["format_emp_code"] = format_emp_code
 templates.env.globals["get_flash_messages"] = extract_flash_messages
 templates.env.globals["can_manage_employee"] = can_manage_employee
 templates.env.globals["can_assign_role"] = can_assign_role
 templates.env.globals["get_role_rank"] = get_role_rank
+def nz(val, default=""):
+    """Return default when val is None, Undefined, empty string, or literal 'None'."""
+    if val is None or isinstance(val, Undefined):
+        return default
+    s = str(val).strip()
+    if not s or s.lower() == "none":
+        return default
+    return val
+
+
 templates.env.filters["format_emp_code"] = format_emp_code
+templates.env.filters["nz"] = nz
 

@@ -21,11 +21,13 @@ from app.services.payroll_calculator import (
     bulk_delete_draft_payslips,
     bulk_generate_payslips_zip,
     freeze_payslip_bank_snapshot,
+    compute_payroll_breakdown,
 )
 from app.services.pdf_generator import generate_payslip_pdf
 from app.services.formatters import number_to_words, get_month_name, mask_account_number, get_payslip_pdf_filename
 from app.templates_config import templates
 from app.utils.flash import flash_redirect
+from app.services.notification_service import notify_payslip_published
 from app.services.excel_exporter import export_payroll_excel
 from app.services.email_service import send_payslip_email
 
@@ -44,6 +46,7 @@ async def list_payroll(
     year: Optional[int] = None,
     status: Optional[str] = None,
     dept_id: Optional[int] = None,
+    scope: Optional[str] = None,
     q: Optional[str] = None,
     msg: Optional[str] = None,
     msg_type: Optional[str] = "success",
@@ -55,12 +58,27 @@ async def list_payroll(
 
     query = db.query(Payslip).join(Employee, Payslip.employee_id == Employee.id)
 
-    if current_user.role not in ["super_admin", "admin", "hr", "hr_admin"]:
+    is_hr_or_admin = current_user.role in ["super_admin", "admin", "hr", "hr_admin"]
+    can_toggle_scope = current_user.role in ["hr", "hr_admin"]
+
+    if not is_hr_or_admin:
+        selected_scope = "my"
+    elif current_user.role in ["super_admin", "admin"]:
+        selected_scope = "team"
+    else:
+        selected_scope = scope if scope in ("my", "team") else "team"
+
+    if selected_scope == "my":
         query = query.filter(
             Payslip.employee_id == current_user.id,
             Payslip.status.in_(["finalized", "paid"])
         )
     else:
+        query = query.filter(Payslip.employee_id != current_user.id)
+        if current_user.role in ["hr", "hr_admin"]:
+            from app.utils.permissions import apply_subordinate_scope_filter
+
+            query = apply_subordinate_scope_filter(query, current_user, Employee)
         # Department filter
         if dept_id and dept_id > 0:
             query = query.filter(Employee.department_id == dept_id)
@@ -77,24 +95,30 @@ async def list_payroll(
         )
 
     # Month and Year filter
-    if month and month > 0:
+    if selected_scope == "team" and month and month > 0:
         query = query.filter(Payslip.month == month)
     if year and year > 0:
         query = query.filter(Payslip.year == year)
 
-    # Status filter
-    if status and status.strip() and status.lower() != "all":
+    # Status filter (Team Oversight only)
+    if selected_scope == "team" and status and status.strip() and status.lower() != "all":
         query = query.filter(Payslip.status == status.strip().lower())
 
     query = query.order_by(Payslip.year.desc(), Payslip.month.desc(), Employee.name.asc())
 
     page_data = paginate_query(query, page=page, page_size=page_size)
 
-    employees = (
+    emp_q = (
         db.query(Employee)
         .options(joinedload(Employee.department))
         .filter(Employee.is_active == True, Employee.role != "super_admin")
-        .order_by(Employee.name.asc())
+    )
+    if current_user.role in ["hr", "hr_admin"]:
+        from app.utils.permissions import apply_subordinate_scope_filter
+
+        emp_q = apply_subordinate_scope_filter(emp_q, current_user, Employee)
+    employees = (
+        emp_q.order_by(Employee.name.asc())
         .limit(10)
         .all()
     )
@@ -113,11 +137,13 @@ async def list_payroll(
         "payslips": page_data.items,
         "employees": employees,
         "departments": departments,
-        "current_month": month if month is not None else 0,
+        "current_month": (month if month is not None else 0) if selected_scope == "team" else 0,
         "current_year": year if year is not None else current_year,
         "available_years": available_years,
-        "selected_status": status or "all",
+        "selected_status": (status or "all") if selected_scope == "team" else "all",
         "selected_dept": dept_id or 0,
+        "selected_scope": selected_scope,
+        "can_toggle_scope": can_toggle_scope,
         "q": q or "",
         "flash_msg": msg,
         "flash_msg_type": msg_type,
@@ -491,6 +517,7 @@ async def export_payroll_spreadsheet(
     year: Optional[int] = None,
     status: Optional[str] = None,
     dept_id: Optional[int] = None,
+    scope: Optional[str] = None,
     q: Optional[str] = None,
     ids: Optional[str] = None,
     db: Session = Depends(get_db),
@@ -544,8 +571,11 @@ async def edit_payslip_form(
     if not can_manage_employee(current_user, payslip.employee):
         return flash_redirect(url="/payroll", message="Operation not permitted: You cannot edit payslip for an account of higher or equal role.", category="error")
 
+    breakdown = compute_payroll_breakdown(db, payslip.employee, payslip.month, payslip.year)
     return templates.TemplateResponse(
-        request, "payroll/edit_payslip.html", {"user": current_user, "payslip": payslip}
+        request,
+        "payroll/edit_payslip.html",
+        {"user": current_user, "payslip": payslip, "breakdown": breakdown},
     )
 
 
@@ -613,6 +643,7 @@ async def update_payslip(
         )
         db.add(audit)
         db.commit()
+        notify_payslip_published(db, payslip)
 
     return RedirectResponse(url="/payroll", status_code=302)
 

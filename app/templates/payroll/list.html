@@ -48,17 +48,39 @@
 
 
     <!-- Header Action Bar -->
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 flex-1">
             <div class="flex items-center space-x-2.5">
                 <h2 class="text-lg sm:text-xl font-bold font-heading text-slate-900 tracking-tight">Payroll & Payslips</h2>
                 <span class="px-2 py-0.5 rounded-md text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200" id="payslip-count-badge">
                     {{ page_data.total_records }}
                 </span>
             </div>
+
+            {% if can_toggle_scope %}
+            <!-- Segmented Scope Switcher (Right side of heading for Admin / HR) -->
+            <div class="inline-flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/80 shadow-2xs shrink-0" role="tablist" aria-label="Payroll Scope">
+                <button type="button"
+                    id="scopeBtnTeam"
+                    data-scope="team"
+                    onclick="setPayrollScope('team')"
+                    class="scope-toggle-btn px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 {% if selected_scope == 'team' %}bg-white text-teal-900 shadow-xs border border-slate-200/80{% else %}text-slate-600 hover:text-slate-900{% endif %}">
+                    <i data-lucide="users" class="w-3.5 h-3.5 {% if selected_scope == 'team' %}text-teal-600{% else %}text-slate-400{% endif %}"></i>
+                    <span>Team Oversight</span>
+                </button>
+                <button type="button"
+                    id="scopeBtnMy"
+                    data-scope="my"
+                    onclick="setPayrollScope('my')"
+                    class="scope-toggle-btn px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 {% if selected_scope == 'my' %}bg-white text-teal-900 shadow-xs border border-slate-200/80{% else %}text-slate-600 hover:text-slate-900{% endif %}">
+                    <i data-lucide="user" class="w-3.5 h-3.5 {% if selected_scope == 'my' %}text-teal-600{% else %}text-slate-400{% endif %}"></i>
+                    <span>My Payslips</span>
+                </button>
+            </div>
+            {% endif %}
         </div>
         
-        {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
+        {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] and selected_scope == 'team' %}
         <div class="flex flex-wrap items-center gap-2.5">
             <button type="button" onclick="openEmailModal()" class="w-full sm:w-auto inline-flex items-center justify-center px-3.5 py-2.5 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 shadow-2xs transition-colors cursor-pointer" title="Email payslips to entire company or department">
                 <i data-lucide="mail" class="w-3.5 h-3.5 mr-1.5 text-sky-700"></i> Send Emails
@@ -78,7 +100,8 @@
 
     <!-- Search, Filter & Month-Year Ribbon -->
     <div class="space-y-2.5">
-        <!-- Top Bar: Search & Status Filter -->
+        <input type="hidden" id="payrollScopeFilter" name="scope" value="{{ selected_scope }}">
+        <!-- Top Bar: Search & Status/Year Filter -->
         <div class="bg-white rounded-xl p-3 border border-slate-200 shadow-card flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
             <!-- Search Input with Clear Button -->
             <div class="relative flex-1">
@@ -89,7 +112,7 @@
                     hx-get="/payroll"
                     hx-trigger="keyup changed delay:450ms, search"
                     hx-target="#payrollTableContainer"
-                    hx-include="#payrollStatusFilter, #payrollYearFilter"
+                    hx-include="#payrollStatusFilter, #payrollYearFilter, #payrollScopeFilter"
                     hx-push-url="true"
                     placeholder="Search by employee name, ID (#0001), or period (MM/YYYY)..." 
                     class="w-full pl-9 pr-9 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg text-slate-900 placeholder-slate-400 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
@@ -98,7 +121,8 @@
                 </button>
             </div>
 
-            <!-- Status Filter -->
+            {% if selected_scope == 'team' %}
+            <!-- Status Filter (Team Oversight Only) -->
             <div class="flex items-center space-x-2">
                 <label for="payrollStatusFilter" class="text-[11px] font-bold text-slate-500 uppercase tracking-wider shrink-0">Status:</label>
                 <select id="payrollStatusFilter" name="status"
@@ -106,7 +130,7 @@
                     hx-get="/payroll"
                     hx-trigger="change"
                     hx-target="#payrollTableContainer"
-                    hx-include="#payrollSearch, #payrollYearFilter"
+                    hx-include="#payrollSearch, #payrollYearFilter, #payrollScopeFilter"
                     hx-push-url="true"
                     class="custom-select w-full sm:w-44">
                     <option value="all" {% if selected_status == 'all' %}selected{% endif %}>All Statuses</option>
@@ -115,9 +139,31 @@
                     <option value="paid" {% if selected_status == 'paid' %}selected{% endif %}>Paid</option>
                 </select>
             </div>
+            {% else %}
+            <!-- Year Filter (Personal / My Payslips View replaces Status) -->
+            <div class="flex items-center space-x-2">
+                <label for="payrollYearFilter" class="text-[11px] font-bold text-slate-500 uppercase tracking-wider flex items-center shrink-0">
+                    <i data-lucide="calendar" class="w-3.5 h-3.5 mr-1 text-teal-700"></i> Year:
+                </label>
+                <select id="payrollYearFilter" name="year"
+                    data-custom-select="true"
+                    hx-get="/payroll"
+                    hx-trigger="change"
+                    hx-target="#payrollTableContainer"
+                    hx-include="#payrollSearch, #payrollScopeFilter"
+                    hx-push-url="true"
+                    class="custom-select w-full sm:w-40">
+                    <option value="0">All Years</option>
+                    {% for yr in (available_years or range(current_year + 2, current_year - 3, -1)) %}
+                    <option value="{{ yr }}" {% if current_year == yr %}selected{% endif %}>{{ yr }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% endif %}
         </div>
 
-        <!-- Month & Year Jump Ribbon -->
+        {% if selected_scope == 'team' %}
+        <!-- Month & Year Jump Ribbon (Team Oversight Only) -->
         <div class="bg-white rounded-xl p-2 sm:p-2.5 border border-slate-200 shadow-card flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2 select-none">
             <!-- Left Side: Year Selector Dropdown -->
             <div class="flex items-center space-x-2 shrink-0 px-1">
@@ -129,7 +175,7 @@
                     hx-get="/payroll"
                     hx-trigger="change"
                     hx-target="#payrollTableContainer"
-                    hx-include="#payrollSearch, #payrollStatusFilter"
+                    hx-include="#payrollSearch, #payrollStatusFilter, #payrollScopeFilter"
                     hx-push-url="true"
                     class="custom-select">
                     <option value="0">All Years</option>
@@ -146,7 +192,7 @@
                 <a href="javascript:void(0)"
                     hx-get="/payroll?month=0"
                     hx-target="#payrollTableContainer"
-                    hx-include="#payrollSearch, #payrollStatusFilter, #payrollYearFilter"
+                    hx-include="#payrollSearch, #payrollStatusFilter, #payrollYearFilter, #payrollScopeFilter"
                     hx-push-url="true"
                     onclick="selectPayrollMonthBtn(this)"
                     id="month-btn-ALL" 
@@ -163,7 +209,7 @@
                 <a href="javascript:void(0)"
                     hx-get="/payroll?month={{ m_num }}"
                     hx-target="#payrollTableContainer"
-                    hx-include="#payrollSearch, #payrollStatusFilter, #payrollYearFilter"
+                    hx-include="#payrollSearch, #payrollStatusFilter, #payrollYearFilter, #payrollScopeFilter"
                     hx-push-url="true"
                     onclick="selectPayrollMonthBtn(this)"
                     id="month-btn-{{ m_num }}"
@@ -174,6 +220,7 @@
                 {% endfor %}
             </div>
         </div>
+        {% endif %}
     </div>
 
     <!-- Payslips Table Card -->
@@ -181,7 +228,7 @@
         {% include "payroll/partials/_table.html" %}
     </div>
 
-{% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
+{% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] and selected_scope == 'team' %}
 <!-- Floating Batch Action Toolbar -->
 <div id="batchActionBar" class="fixed bottom-6 inset-x-4 max-w-4xl mx-auto z-40 bg-slate-900 text-white rounded-2xl shadow-2xl p-3 sm:p-4 border border-slate-800 flex flex-wrap items-center justify-between gap-3 transform translate-y-32 opacity-0 transition-all duration-300 pointer-events-none">
 
@@ -511,6 +558,10 @@
 </div>
 
 <script>
+    function setPayrollScope(newScope) {
+        window.location.href = '/payroll?scope=' + encodeURIComponent(newScope);
+    }
+
     function selectPayrollMonthBtn(btn) {
         document.querySelectorAll('.payroll-month-btn').forEach(b => {
             b.classList.remove('bg-teal-700', 'text-white', 'shadow-xs', 'font-bold');
@@ -1002,6 +1053,19 @@
         }
         window.location.href = `/payroll/export-excel?ids=${keys.join(',')}`;
     }
+
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') {
+            const bulkModal = document.getElementById('bulkModal');
+            if (bulkModal && !bulkModal.classList.contains('hidden') && typeof closeBulkModal === 'function') {
+                closeBulkModal();
+            }
+            const singleModal = document.getElementById('singleModal');
+            if (singleModal && !singleModal.classList.contains('hidden') && typeof closeSingleModal === 'function') {
+                closeSingleModal();
+            }
+        }
+    });
 
     document.addEventListener('DOMContentLoaded', function() {
         if (window.lucide) {

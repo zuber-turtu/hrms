@@ -16,6 +16,7 @@ class ProfileBase(BaseModel):
     pan_number: Optional[str] = None
     uan_number: Optional[str] = None
     avatar_url: Optional[str] = None
+    is_geofence_exempt: Optional[bool] = False
 
 
 class ProfileOut(ProfileBase):
@@ -74,11 +75,14 @@ class EmployeeCreate(BaseModel):
     role: Optional[str] = "employee"
     zone_id: Optional[int] = None
     hr_zone_scope: Optional[str] = "all_zones"
+    reporting_manager_id: Optional[int] = None
+    assigned_hr_id: Optional[int] = None
     department_id: Optional[int] = None
     designation_id: Optional[int] = None
     department_name: Optional[str] = None
     designation_title: Optional[str] = None
     joining_date: Optional[date] = None
+    is_geofence_exempt: Optional[bool] = False
     
     # Profile fields (flat or nested)
     avatar_url: Optional[str] = None
@@ -103,6 +107,7 @@ class EmployeeCreate(BaseModel):
     # Emergency Contact fields
     emergency_contact_name: Optional[str] = None
     emergency_contact_phone: Optional[str] = None
+    emergency_contact: Optional[str] = None  # alias for emergency_contact_phone
     emergency_contact_relation: Optional[str] = None
 
     # Salary fields
@@ -124,12 +129,16 @@ class EmployeeUpdate(BaseModel):
     role: Optional[str] = None
     zone_id: Optional[int] = None
     hr_zone_scope: Optional[str] = None
+    reporting_manager_id: Optional[int] = None
+    assigned_hr_id: Optional[int] = None
     department_id: Optional[int] = None
     designation_id: Optional[int] = None
     department_name: Optional[str] = None
     designation_title: Optional[str] = None
     joining_date: Optional[date] = None
+    leaving_date: Optional[date] = None
     is_active: Optional[bool] = None
+    is_geofence_exempt: Optional[bool] = None
 
     # Profile fields
     avatar_url: Optional[str] = None
@@ -154,6 +163,7 @@ class EmployeeUpdate(BaseModel):
     # Emergency Contact fields
     emergency_contact_name: Optional[str] = None
     emergency_contact_phone: Optional[str] = None
+    emergency_contact: Optional[str] = None  # alias for emergency_contact_phone
     emergency_contact_relation: Optional[str] = None
 
     # Salary fields
@@ -169,6 +179,7 @@ class EmployeeUpdate(BaseModel):
 
 class EmployeeOut(BaseModel):
     id: int
+    employee_code: Optional[str] = None
     name: str
     email: str
     personal_email: Optional[str] = None
@@ -176,12 +187,20 @@ class EmployeeOut(BaseModel):
     role: str
     zone_id: Optional[int] = None
     hr_zone_scope: Optional[str] = "all_zones"
+    reporting_manager_id: Optional[int] = None
+    reporting_manager_name: Optional[str] = None
+    reporting_manager_role: Optional[str] = None
+    assigned_hr_id: Optional[int] = None
+    assigned_hr_name: Optional[str] = None
+    assigned_hr_email: Optional[str] = None
     department_id: Optional[int] = None
     designation_id: Optional[int] = None
     department_name: Optional[str] = None
     designation_title: Optional[str] = None
     joining_date: Optional[date] = None
+    leaving_date: Optional[date] = None
     is_active: bool
+    is_geofence_exempt: Optional[bool] = False
 
     # Avatar & Contact details
     avatar_url: Optional[str] = None

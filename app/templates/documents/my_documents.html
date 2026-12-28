@@ -176,6 +176,13 @@
                             <a href="/documents/{{ doc.id }}/download" class="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors" title="Download">
                                 <i data-lucide="download" class="w-3.5 h-3.5"></i>
                             </a>
+                            {% if doc.status != 'verified' %}
+                            <form action="/documents/{{ doc.id }}/delete" method="POST" class="inline" onsubmit="return confirm('Delete this uploaded document?');">
+                                <button type="submit" class="p-1 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors" title="Delete">
+                                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                                </button>
+                            </form>
+                            {% endif %}
                         {% else %}
                             <button disabled class="inline-flex items-center px-2.5 py-1 border border-slate-200 rounded-md text-xs font-medium text-slate-400 bg-slate-100 cursor-not-allowed">
                                 <i data-lucide="eye-off" class="w-3.5 h-3.5 mr-1"></i> Opening Disabled
@@ -227,9 +234,16 @@
                     <button onclick="previewDocument({{ doc.id }}, '{{ doc.title|replace('\'', '\\\'') }}', '{{ doc.mime_type or '' }}', '{{ doc.file_name|replace('\'', '\\\'') }}')" class="p-1.5 text-teal-700 hover:bg-teal-50 rounded-md">
                         <i data-lucide="eye" class="w-3.5 h-3.5"></i>
                     </button>
-                    <a href="/documents/{{ doc.id }}/download" class="p-1.5 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-md">
+                    <a href="/documents/{{ doc.id }}/download" class="p-1.5 text-slate-400 hover:text-slate-900 hover:bg-slate-100 rounded-md" title="Download">
                         <i data-lucide="download" class="w-3.5 h-3.5"></i>
                     </a>
+                    {% if doc.status != 'verified' %}
+                    <form action="/documents/{{ doc.id }}/delete" method="POST" class="inline" onsubmit="return confirm('Delete this uploaded document?');">
+                        <button type="submit" class="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-md transition-colors" title="Delete">
+                            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                        </button>
+                    </form>
+                    {% endif %}
                 </div>
             </div>
             {% endfor %}

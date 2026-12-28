@@ -1,0 +1,93 @@
+<div class="relative" id="notificationBellWrapper">
+    <button type="button" onclick="toggleNotificationBellMenu(event)"
+        class="relative p-2 rounded-xl text-slate-600 hover:text-teal-700 hover:bg-slate-100 border border-transparent hover:border-slate-200 transition-colors cursor-pointer"
+        title="Notifications" aria-label="Notifications">
+        <i data-lucide="bell" class="w-4 h-4 sm:w-5 sm:h-5"></i>
+        {% if unread_count > 0 %}
+        <span class="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center shadow-xs">
+            {{ unread_count if unread_count <= 99 else '99+' }}
+        </span>
+        {% endif %}
+    </button>
+
+    <div id="notificationBellMenu"
+        class="hidden absolute right-0 mt-2 w-80 sm:w-96 bg-white rounded-2xl border border-slate-200 shadow-xl z-50 overflow-hidden">
+        <div class="px-4 py-3 bg-slate-50 border-b border-slate-100 flex items-center justify-between">
+            <div class="flex items-center space-x-2">
+                <span class="text-xs font-bold text-slate-900 uppercase tracking-wider">Notifications</span>
+                {% if unread_count > 0 %}
+                <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">{{ unread_count }} new</span>
+                {% endif %}
+            </div>
+            {% if unread_count > 0 %}
+            <form action="/notifications/mark-all-read" method="POST" class="inline">
+                <button type="submit" class="text-[11px] font-semibold text-teal-700 hover:text-teal-900 cursor-pointer">
+                    Mark all read
+                </button>
+            </form>
+            {% endif %}
+        </div>
+
+        <div class="max-h-80 overflow-y-auto divide-y divide-slate-100">
+            {% if latest_notifications %}
+                {% for n in latest_notifications %}
+                <form action="/notifications/{{ n.id }}/read" method="POST">
+                    <button type="submit"
+                        class="w-full text-left px-4 py-3 hover:bg-slate-50 transition-colors flex items-start space-x-3 cursor-pointer {% if not n.is_read %}bg-teal-50/40{% endif %}">
+                        <span class="mt-1.5 w-2 h-2 rounded-full shrink-0 {% if not n.is_read %}bg-teal-600{% else %}bg-slate-200{% endif %}"></span>
+                        <div class="min-w-0 flex-1">
+                            <p class="text-xs font-bold text-slate-900 truncate">{{ n.title }}</p>
+                            <p class="text-[11px] text-slate-600 line-clamp-2 mt-0.5">{{ n.message }}</p>
+                            <p class="text-[10px] font-mono text-slate-400 mt-1">{{ n.created_at.strftime('%d %b, %I:%M %p') if n.created_at else '' }}</p>
+                        </div>
+                    </button>
+                </form>
+                {% endfor %}
+            {% else %}
+                <div class="px-4 py-8 text-center text-xs text-slate-500">
+                    No notifications yet.
+                </div>
+            {% endif %}
+        </div>
+
+        <a href="/notifications"
+            class="block text-center py-2.5 text-xs font-semibold text-teal-700 hover:bg-teal-50/60 border-t border-slate-100 transition-colors">
+            View All Notifications &rarr;
+        </a>
+    </div>
+</div>
+<script>
+    if (window.lucide) lucide.createIcons();
+    (function() {
+        {% set first_unread = (latest_notifications | selectattr('is_read', 'equalto', False) | list | first) if latest_notifications else None %}
+        {% if first_unread %}
+        const notifId = {{ first_unread.id }};
+        const seenKey = 'hrms_toasted_notif_id';
+        const lastSeen = parseInt(sessionStorage.getItem(seenKey) || '0', 10);
+        if (notifId > lastSeen) {
+            sessionStorage.setItem(seenKey, String(notifId));
+            let toast = document.getElementById('hrmsNotifPopupToast');
+            if (toast) toast.remove();
+            toast = document.createElement('div');
+            toast.id = 'hrmsNotifPopupToast';
+            toast.className = 'fixed bottom-5 right-5 z-50 max-w-sm w-full bg-white border border-teal-200 shadow-2xl rounded-2xl p-4 flex items-start space-x-3 transition-all';
+            toast.innerHTML = `
+                <div class="w-8 h-8 rounded-xl bg-teal-50 text-teal-700 border border-teal-200 flex items-center justify-center shrink-0">
+                    <i data-lucide="bell-ring" class="w-4 h-4"></i>
+                </div>
+                <div class="min-w-0 flex-1">
+                    <p class="text-xs font-bold text-slate-900 truncate">{{ first_unread.title | e }}</p>
+                    <p class="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{{ first_unread.message | e }}</p>
+                    <form action="/notifications/{{ first_unread.id }}/read" method="POST" class="mt-2">
+                        <button type="submit" class="text-[11px] font-bold text-teal-700 hover:text-teal-900 cursor-pointer">Open &rarr;</button>
+                    </form>
+                </div>
+                <button type="button" onclick="this.closest('#hrmsNotifPopupToast').remove()" class="text-slate-400 hover:text-slate-700 p-1 cursor-pointer">&times;</button>
+            `;
+            document.body.appendChild(toast);
+            if (window.lucide) lucide.createIcons();
+            setTimeout(() => { const el = document.getElementById('hrmsNotifPopupToast'); if (el) el.remove(); }, 6000);
+        }
+        {% endif %}
+    })();
+</script>

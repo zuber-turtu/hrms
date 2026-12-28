@@ -85,8 +85,8 @@ class S3StorageProvider(BaseStorageProvider):
             ContentType=content_type,
         )
 
-        # Private documents use secure s3:// URI to prevent unintended public exposure
-        if folder == "documents":
+        # Private documents & letter templates use secure s3:// URI to prevent unintended public exposure
+        if folder in ("documents", "letter_templates"):
             return f"s3://{object_key}", object_key
 
         if self.public_url_prefix:

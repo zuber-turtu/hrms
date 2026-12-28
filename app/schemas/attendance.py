@@ -9,16 +9,19 @@ class AttendanceStatusOut(BaseModel):
     last_check_out: Optional[datetime] = None
     accumulated_seconds: int = 0
     accumulated_time_str: str = "00:00:00"
+    is_wfh_assigned: bool = False
+    is_geofence_exempt: bool = False
+    week_off_days: List[int] = [5, 6]
+    is_today_week_off: bool = False
 
 
 class AttendanceCheckInRequest(BaseModel):
-    notes: Optional[str] = None
+    work_mode: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
 
 
 class AttendanceCheckOutRequest(BaseModel):
-    notes: Optional[str] = None
     latitude: Optional[float] = None
     longitude: Optional[float] = None
 
@@ -40,6 +43,9 @@ class AttendanceLogItem(BaseModel):
     distance_m: Optional[float] = None
     in_range: Optional[bool] = None
     is_exempt: bool = False
+    has_leave_conflict: bool = False
+    conflict_leave_id: Optional[int] = None
+    conflict_leave_type: Optional[str] = None
 
     class Config:
         from_attributes = True

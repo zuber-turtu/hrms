@@ -11,6 +11,7 @@ from app.dependencies import RoleChecker
 from app.models.audit import AuditLog
 from app.templates_config import templates
 from app.utils.flash import flash_redirect
+from app.utils.pagination import paginate_query
 from app.services.excel_exporter import export_departments_excel
 
 router = APIRouter(prefix="/departments")
@@ -22,18 +23,24 @@ allow_hr_admin = RoleChecker(["super_admin", "admin", "hr", "hr_admin"])
 @router.get("/", response_class=HTMLResponse)
 async def list_departments(
     request: Request,
+    page: Optional[int] = 1,
+    page_size: Optional[int] = 12,
     db: Session = Depends(get_db),
     current_user: Employee = Depends(allow_hr_admin),
 ):
-    departments = db.query(Department).all()
+    dept_query = db.query(Department).order_by(Department.name.asc())
+    all_departments = dept_query.all()
+    page_data = paginate_query(dept_query, page=page, page_size=page_size or 12)
     designations = db.query(Designation).all()
-    
+
     return templates.TemplateResponse(
         request=request,
         name="departments/manage.html",
         context={
             "user": current_user,
-            "departments": departments,
+            "departments": page_data.items,
+            "all_departments": all_departments,
+            "page_data": page_data,
             "designations": designations,
         },
     )

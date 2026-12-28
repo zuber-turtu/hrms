@@ -31,126 +31,101 @@
 
         <!-- Action Buttons Group -->
         <div class="flex flex-wrap items-center gap-2.5 shrink-0 pt-2 lg:pt-0 border-t lg:border-t-0 border-slate-100">
-            {% if user.role != 'super_admin' %}
-            <button onclick="openApplyLeaveModal()" type="button" class="inline-flex items-center px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-[#008080] hover:bg-[#006666] shadow-sm hover:shadow-md transition-all active:scale-[0.98] cursor-pointer group">
-                <i data-lucide="plane-takeoff" class="w-4 h-4 mr-2 text-teal-100 group-hover:-translate-y-0.5 transition-transform"></i>
-                <span>Apply for Leave</span>
-            </button>
-            <button onclick="openRequestWfhModal()" type="button" class="inline-flex items-center px-4 py-2.5 rounded-xl text-xs font-bold text-teal-900 bg-[#E0F4F4] hover:bg-[#B3E3E3] border border-teal-300/80 shadow-2xs transition-all active:scale-[0.98] cursor-pointer">
-                <i data-lucide="home" class="w-4 h-4 mr-2 text-teal-700"></i>
-                <span>Request WFH</span>
-            </button>
-            {% endif %}
-            {% if is_approver %}
-            <button onclick="openBulkAllocationModal('wfh')" type="button" class="inline-flex items-center px-4 py-2.5 rounded-xl text-xs font-bold text-teal-900 bg-[#E0F4F4] hover:bg-[#B3E3E3] border border-teal-300/90 shadow-2xs transition-all active:scale-[0.98] cursor-pointer group" title="Bulk allocate WFH, grant leaves, or update quotas">
-                <i data-lucide="layers" class="w-4 h-4 mr-2 text-teal-700 group-hover:scale-110 transition-transform"></i>
-                <span>Bulk Allocation</span>
-            </button>
-            {% endif %}
-            <!-- Export Excel -->
-            <a href="/leaves/export-excel?year={{ selected_year }}" class="inline-flex items-center px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 shadow-2xs transition-all active:scale-[0.98] cursor-pointer group" title="Export Leaves Register as Excel Spreadsheet">
-                <i data-lucide="file-spreadsheet" class="w-4 h-4 mr-1.5 text-emerald-600"></i>
-                <span>Export Excel</span>
-            </a>
-            {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
-            <a href="/leaves/types" class="inline-flex items-center px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 shadow-2xs transition-all active:scale-[0.98] cursor-pointer group" title="Configure dynamic leave types, quota rules, and statutory policies">
-                <i data-lucide="calendar-cog" class="w-4 h-4 mr-1.5 text-teal-700 group-hover:rotate-45 transition-transform"></i>
-                <span>Leave Policies</span>
-            </a>
+            {% if selected_scope == 'team' %}
+                {% if is_approver %}
+                <button onclick="openBulkAllocationModal('wfh')" type="button" class="inline-flex items-center px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-[#008080] hover:bg-[#006666] shadow-sm hover:shadow-md transition-all active:scale-[0.98] cursor-pointer group" title="Bulk allocate WFH, grant leaves, or update quotas">
+                    <i data-lucide="layers" class="w-4 h-4 mr-2 text-teal-100 group-hover:scale-110 transition-transform"></i>
+                    <span>Bulk Allocation</span>
+                </button>
+                {% endif %}
+                {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
+                <a href="/leaves/types" class="inline-flex items-center px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 shadow-2xs transition-all active:scale-[0.98] cursor-pointer group" title="Configure dynamic leave types, quota rules, and statutory policies">
+                    <i data-lucide="calendar-cog" class="w-4 h-4 mr-1.5 text-teal-700 group-hover:rotate-45 transition-transform"></i>
+                    <span>Leave Policies</span>
+                </a>
+                {% endif %}
+                <button type="button" onclick="exportLeavesExcel()" class="inline-flex items-center px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 shadow-2xs transition-all active:scale-[0.98] cursor-pointer group" title="Export Leaves Register as Excel Spreadsheet">
+                    <i data-lucide="file-spreadsheet" class="w-4 h-4 mr-1.5 text-emerald-600"></i>
+                    <span>Export Excel</span>
+                </button>
+            {% else %}
+                <button onclick="openApplyLeaveModal()" type="button" class="inline-flex items-center px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-[#008080] hover:bg-[#006666] shadow-sm hover:shadow-md transition-all active:scale-[0.98] cursor-pointer group">
+                    <i data-lucide="plane-takeoff" class="w-4 h-4 mr-2 text-teal-100 group-hover:-translate-y-0.5 transition-transform"></i>
+                    <span>Apply for Leave</span>
+                </button>
+                <button onclick="openRequestWfhModal()" type="button" class="inline-flex items-center px-4 py-2.5 rounded-xl text-xs font-bold text-teal-900 bg-[#E0F4F4] hover:bg-[#B3E3E3] border border-teal-300/80 shadow-2xs transition-all active:scale-[0.98] cursor-pointer">
+                    <i data-lucide="home" class="w-4 h-4 mr-2 text-teal-700"></i>
+                    <span>Request WFH</span>
+                </button>
+                <button type="button" onclick="exportLeavesExcel()" class="inline-flex items-center px-3.5 py-2.5 rounded-xl text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 shadow-2xs transition-all active:scale-[0.98] cursor-pointer group" title="Export Leaves Register as Excel Spreadsheet">
+                    <i data-lucide="file-spreadsheet" class="w-4 h-4 mr-1.5 text-emerald-600"></i>
+                    <span>Export Excel</span>
+                </button>
             {% endif %}
         </div>
     </div>
 
-    <!-- 2. Annual Overview KPI Summary Ribbon -->
-    {% set total_used_all = my_balances|sum(attribute='used_days') if my_balances else 0.0 %}
-    {% set total_pending_all = my_balances|sum(attribute='pending_days') if my_balances else 0.0 %}
-    {% if user.role == 'super_admin' %}
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <!-- Super Admin KPI 1: Total Active Staff -->
-        <div class="bg-white rounded-xl p-4 sm:p-5 border border-slate-200/80 shadow-2xs flex items-center justify-between">
-            <div>
-                <p class="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider font-heading">Workforce Base</p>
-                <div class="flex items-baseline space-x-1.5 mt-1">
-                    <h3 class="text-2xl sm:text-3xl font-extrabold text-teal-900 font-mono">{{ team_members|length }}</h3>
-                    <span class="text-xs font-semibold text-slate-400">staff</span>
-                </div>
-                <div class="flex items-center text-[11px] font-medium text-teal-700 mt-1">
-                    <i data-lucide="users" class="w-3 h-3 mr-1 text-teal-600"></i> Active Non-Admin Accounts
-                </div>
+    <!-- 2. View Mode Scope Toolbar (Only rendered for higher roles) -->
+    {% if is_higher_role %}
+    <div class="bg-white p-3 rounded-2xl border border-slate-200 shadow-card flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <!-- Left: Segmented Scope Switcher -->
+        <div class="flex items-center space-x-2">
+            {% if user.role in ['super_admin', 'admin'] %}
+            <input type="hidden" id="scopeFilter" name="scope" value="team">
+            <div class="inline-flex items-center space-x-2 px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs font-bold shadow-2xs">
+                <i data-lucide="users" class="w-3.5 h-3.5 text-teal-600"></i>
+                <span>Team Leaves &amp; WFH Oversight</span>
             </div>
-            <div class="w-11 h-11 rounded-xl bg-teal-50 border border-teal-200/80 text-teal-700 flex items-center justify-center shrink-0">
-                <i data-lucide="users" class="w-5 h-5"></i>
-            </div>
-        </div>
-
-        <!-- Super Admin KPI 2: Pending Leaves -->
-        <div class="bg-white rounded-xl p-4 sm:p-5 border border-slate-200/80 shadow-2xs flex items-center justify-between">
-            <div>
-                <p class="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider font-heading">Pending Leaves</p>
-                <div class="flex items-baseline space-x-1.5 mt-1">
-                    <h3 class="text-2xl sm:text-3xl font-extrabold {% if pending_leaves|length > 0 %}text-amber-600{% else %}text-slate-900{% endif %} font-mono">
-                        {{ pending_leaves|length }}
-                    </h3>
-                    <span class="text-xs font-semibold text-slate-400">requests</span>
-                </div>
-                <div class="flex items-center text-[11px] font-medium {% if pending_leaves|length > 0 %}text-amber-700{% else %}text-emerald-700{% endif %} mt-1">
-                    {% if pending_leaves|length > 0 %}
-                    <i data-lucide="clock" class="w-3 h-3 mr-1 text-amber-600"></i> Awaiting Approval
-                    {% else %}
-                    <i data-lucide="check" class="w-3 h-3 mr-1 text-emerald-600"></i> All Clear
+            {% else %}
+            <div class="inline-flex p-1 bg-slate-100 border border-slate-200/90 rounded-xl shadow-2xs">
+                <input type="hidden" id="scopeFilter" name="scope" value="{{ selected_scope }}">
+                <button type="button"
+                    id="scopeBtnTeam"
+                    data-scope="team"
+                    onclick="setScope('team')"
+                    class="scope-toggle-btn px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-2 {% if selected_scope == 'team' %}bg-white text-teal-900 shadow-xs border border-slate-200/80{% else %}text-slate-600 hover:text-slate-900{% endif %}">
+                    <i data-lucide="users" class="w-3.5 h-3.5 {% if selected_scope == 'team' %}text-teal-600{% else %}text-slate-400{% endif %}"></i>
+                    <span>Team Leaves & WFH</span>
+                    {% if (pending_leaves|length) + (pending_wfh|length) > 0 %}
+                    <span class="w-2 h-2 rounded-full bg-rose-500 animate-pulse" title="{{ (pending_leaves|length) + (pending_wfh|length) }} pending approvals"></span>
                     {% endif %}
-                </div>
+                </button>
+                <button type="button"
+                    id="scopeBtnMy"
+                    data-scope="my"
+                    onclick="setScope('my')"
+                    class="scope-toggle-btn px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-2 {% if selected_scope == 'my' %}bg-white text-teal-900 shadow-xs border border-slate-200/80{% else %}text-slate-600 hover:text-slate-900{% endif %}">
+                    <i data-lucide="user" class="w-3.5 h-3.5 {% if selected_scope == 'my' %}text-teal-600{% else %}text-slate-400{% endif %}"></i>
+                    <span>My Leaves & WFH</span>
+                </button>
             </div>
-            <div class="w-11 h-11 rounded-xl {% if pending_leaves|length > 0 %}bg-amber-50 border border-amber-200/80 text-amber-700{% else %}bg-slate-50 border border-slate-200 text-slate-500{% endif %} flex items-center justify-center shrink-0">
-                <i data-lucide="plane-takeoff" class="w-5 h-5"></i>
-            </div>
+            {% endif %}
         </div>
 
-        <!-- Super Admin KPI 3: Pending WFH -->
-        <div class="bg-white rounded-xl p-4 sm:p-5 border border-slate-200/80 shadow-2xs flex items-center justify-between">
-            <div>
-                <p class="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider font-heading">Pending WFH</p>
-                <div class="flex items-baseline space-x-1.5 mt-1">
-                    <h3 class="text-2xl sm:text-3xl font-extrabold {% if pending_wfh|length > 0 %}text-amber-600{% else %}text-slate-900{% endif %} font-mono">
-                        {{ pending_wfh|length }}
-                    </h3>
-                    <span class="text-xs font-semibold text-slate-400">requests</span>
-                </div>
-                <div class="flex items-center text-[11px] font-medium {% if pending_wfh|length > 0 %}text-amber-700{% else %}text-emerald-700{% endif %} mt-1">
-                    {% if pending_wfh|length > 0 %}
-                    <i data-lucide="clock" class="w-3 h-3 mr-1 text-amber-600"></i> Awaiting Approval
-                    {% else %}
-                    <i data-lucide="check" class="w-3 h-3 mr-1 text-emerald-600"></i> All Clear
-                    {% endif %}
-                </div>
+        <!-- Right: Policy Info -->
+        <div class="flex items-center flex-wrap gap-2 text-xs">
+            <div class="inline-flex items-center space-x-2 bg-slate-50 border border-slate-200/90 rounded-xl px-3 py-1.5 shadow-2xs">
+                <i data-lucide="calendar" class="w-3.5 h-3.5 text-teal-600"></i>
+                <span class="text-slate-500 font-medium">Policy Year:</span>
+                <span class="font-bold font-mono text-slate-800">{{ selected_year }}</span>
             </div>
-            <div class="w-11 h-11 rounded-xl {% if pending_wfh|length > 0 %}bg-amber-50 border border-amber-200/80 text-amber-700{% else %}bg-slate-50 border border-slate-200 text-slate-500{% endif %} flex items-center justify-center shrink-0">
-                <i data-lucide="home" class="w-5 h-5"></i>
+            {% if selected_scope == 'team' %}
+            <div class="inline-flex items-center space-x-2 bg-teal-50/70 border border-teal-200/90 rounded-xl px-3 py-1.5 shadow-2xs">
+                <i data-lucide="shield-check" class="w-3.5 h-3.5 text-teal-600"></i>
+                <span class="text-teal-800 font-medium">Jurisdiction:</span>
+                <span class="font-bold text-teal-900 font-heading capitalize">{{ user.role.replace('_', ' ') }}</span>
             </div>
-        </div>
-
-        <!-- Super Admin KPI 4: Staff Out / WFH Today -->
-        <div class="bg-white rounded-xl p-4 sm:p-5 border border-slate-200/80 shadow-2xs flex items-center justify-between">
-            <div>
-                <p class="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider font-heading">Off / Remote Today</p>
-                <div class="flex items-baseline space-x-1.5 mt-1">
-                    <h3 class="text-2xl sm:text-3xl font-extrabold text-teal-900 font-mono">
-                        {{ (active_today_leaves|length) + (active_today_wfh|length) }}
-                    </h3>
-                    <span class="text-xs font-semibold text-slate-400">staff</span>
-                </div>
-                <div class="flex items-center text-[11px] font-medium text-slate-500 mt-1">
-                    <span class="text-teal-700 font-semibold">{{ active_today_leaves|length }} Leaves</span>
-                    <span class="mx-1">•</span>
-                    <span class="text-purple-700 font-semibold">{{ active_today_wfh|length }} WFH</span>
-                </div>
-            </div>
-            <div class="w-11 h-11 rounded-xl bg-teal-50 border border-teal-200/80 text-teal-800 flex items-center justify-center shrink-0">
-                <i data-lucide="calendar-check" class="w-5 h-5"></i>
-            </div>
+            {% endif %}
         </div>
     </div>
     {% else %}
+    <input type="hidden" id="scopeFilter" name="scope" value="my">
+    {% endif %}
+
+    <!-- 3. Annual Overview KPI Summary Ribbon -->
+    {% set total_used_all = my_balances|sum(attribute='used_days') if my_balances else 0.0 %}
+    {% set total_pending_all = my_balances|sum(attribute='pending_days') if my_balances else 0.0 %}
+    {% if selected_scope != 'team' %}
     {% set total_used_all = my_balances|sum(attribute='used_days') %}
     {% set total_pending_all = my_balances|sum(attribute='pending_days') %}
     
@@ -248,26 +223,10 @@
         <div class="border-b border-slate-200 bg-slate-50/70 px-4 sm:px-6 pt-3 flex items-center justify-between flex-wrap gap-3">
             <div class="flex space-x-1 sm:space-x-2 overflow-x-auto no-scrollbar">
                 
-                {% if user.role != 'super_admin' %}
-                <!-- Tab: My Leaves -->
-                <button onclick="switchTab('my_leaves')" id="tab-btn-my_leaves" class="tab-btn px-4 py-3 text-xs font-bold rounded-t-xl border-b-2 border-teal-600 text-teal-900 bg-white transition-all flex items-center space-x-2 shrink-0">
-                    <i data-lucide="plane-takeoff" class="w-4 h-4 text-teal-600"></i>
-                    <span>My Leave Applications</span>
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-teal-100 text-teal-800">{{ my_leaves|length }}</span>
-                </button>
-
-                <!-- Tab: My WFH -->
-                <button onclick="switchTab('my_wfh')" id="tab-btn-my_wfh" class="tab-btn px-4 py-3 text-xs font-semibold rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/80 transition-all flex items-center space-x-2 shrink-0">
-                    <i data-lucide="home" class="w-4 h-4"></i>
-                    <span>My WFH Requests</span>
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-200 text-slate-700">{{ my_wfh|length }}</span>
-                </button>
-                {% endif %}
-                
-                <!-- Tab: Approvals Queue (Admin & Manager) -->
-                {% if is_approver %}
+                {% if selected_scope == 'team' and is_higher_role %}
+                <!-- Team Oversight Tabs -->
                 {% set total_pending = (pending_leaves|length) + (pending_wfh|length) %}
-                <button onclick="switchTab('approvals')" id="tab-btn-approvals" class="tab-btn px-4 py-3 text-xs font-semibold rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/80 transition-all flex items-center space-x-2 shrink-0">
+                <button onclick="switchTab('approvals')" id="tab-btn-approvals" class="tab-btn px-4 py-3 text-xs font-bold rounded-t-xl border-b-2 {% if tab == 'approvals' %}border-teal-600 text-teal-900 bg-white{% else %}border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/80{% endif %} transition-all flex items-center space-x-2 shrink-0 cursor-pointer">
                     <i data-lucide="check-square" class="w-4 h-4 text-purple-600"></i>
                     <span>Approvals Queue</span>
                     {% if total_pending > 0 %}
@@ -276,23 +235,41 @@
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-200 text-slate-700">0</span>
                     {% endif %}
                 </button>
-                {% endif %}
 
-                {% if is_approver %}
-                <!-- Tab: Today's Remote & Off (Approvers/Management Only) -->
-                <button onclick="switchTab('today_status')" id="tab-btn-today_status" class="tab-btn px-4 py-3 text-xs font-semibold rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/80 transition-all flex items-center space-x-2 shrink-0">
+                <!-- Tab: Team History Ledger -->
+                <button onclick="switchTab('team_history')" id="tab-btn-team_history" class="tab-btn px-4 py-3 text-xs font-semibold rounded-t-xl border-b-2 {% if tab == 'team_history' %}border-teal-600 text-teal-900 bg-white font-bold{% else %}border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/80{% endif %} transition-all flex items-center space-x-2 shrink-0 cursor-pointer">
+                    <i data-lucide="history" class="w-4 h-4 text-teal-600"></i>
+                    <span>Team Records Ledger</span>
+                    <span id="teamHistoryTabCount" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-teal-100 text-teal-800">{{ team_history_page.total_records if team_history_page else total_team_history_count }}</span>
+                </button>
+
+                <!-- Tab: Today's Remote & Off -->
+                <button onclick="switchTab('today_status')" id="tab-btn-today_status" class="tab-btn px-4 py-3 text-xs font-semibold rounded-t-xl border-b-2 {% if tab == 'today_status' %}border-teal-600 text-teal-900 bg-white font-bold{% else %}border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/80{% endif %} transition-all flex items-center space-x-2 shrink-0 cursor-pointer">
                     <i data-lucide="users" class="w-4 h-4 text-sky-600"></i>
                     <span>Who is Off / WFH Today</span>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-200 text-slate-700">{{ (active_today_wfh|length) + (active_today_leaves|length) }}</span>
                 </button>
-                {% endif %}
 
-                <!-- Tab: Staff Quotas & Entitlements (Admin & Manager) -->
-                {% if is_approver %}
-                <button onclick="switchTab('team_balances')" id="tab-btn-team_balances" class="tab-btn px-4 py-3 text-xs font-semibold rounded-t-xl border-b-2 border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/80 transition-all flex items-center space-x-2 shrink-0">
+                <!-- Tab: Staff Quotas & Entitlements -->
+                <button onclick="switchTab('team_balances')" id="tab-btn-team_balances" class="tab-btn px-4 py-3 text-xs font-semibold rounded-t-xl border-b-2 {% if tab == 'team_balances' %}border-teal-600 text-teal-900 bg-white font-bold{% else %}border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/80{% endif %} transition-all flex items-center space-x-2 shrink-0 cursor-pointer">
                     <i data-lucide="pie-chart" class="w-4 h-4 text-teal-600"></i>
                     <span>Staff Quotas & Balances</span>
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-teal-100 text-teal-800">{{ total_team_profiles_count if total_team_profiles_count is defined else team_leave_profiles|length }}</span>
+                </button>
+                {% else %}
+                <!-- Personal Mode Tabs -->
+                <!-- Tab: My Leaves -->
+                <button onclick="switchTab('my_leaves')" id="tab-btn-my_leaves" class="tab-btn px-4 py-3 text-xs font-bold rounded-t-xl border-b-2 {% if tab == 'my_leaves' %}border-teal-600 text-teal-900 bg-white{% else %}border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/80{% endif %} transition-all flex items-center space-x-2 shrink-0 cursor-pointer">
+                    <i data-lucide="plane-takeoff" class="w-4 h-4 text-teal-600"></i>
+                    <span>My Leave Applications</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-teal-100 text-teal-800">{{ my_leaves|length }}</span>
+                </button>
+
+                <!-- Tab: My WFH -->
+                <button onclick="switchTab('my_wfh')" id="tab-btn-my_wfh" class="tab-btn px-4 py-3 text-xs font-semibold rounded-t-xl border-b-2 {% if tab == 'my_wfh' %}border-teal-600 text-teal-900 bg-white font-bold{% else %}border-transparent text-slate-500 hover:text-slate-800 hover:bg-slate-100/80{% endif %} transition-all flex items-center space-x-2 shrink-0 cursor-pointer">
+                    <i data-lucide="home" class="w-4 h-4 text-teal-600"></i>
+                    <span>My WFH Requests</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-200 text-slate-700">{{ my_wfh|length }}</span>
                 </button>
                 {% endif %}
             </div>
@@ -300,28 +277,58 @@
 
         {% if user.role != 'super_admin' %}
         <!-- Tab Content 1: My Leave Applications -->
-        <div id="tab-content-my_leaves" class="tab-pane p-5 sm:p-6 space-y-4">
+        <div id="tab-content-my_leaves" class="tab-pane p-5 sm:p-6 space-y-4 {% if tab != 'my_leaves' %}hidden{% endif %}">
             
-            <!-- Controls Bar: Search & Status Filters -->
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3">
-                <div class="relative flex-1 max-w-sm">
+            <!-- Controls Bar: Search, Date/Month/Year & Status Filters -->
+            <div class="flex flex-wrap items-center justify-between gap-2.5 pb-3">
+                <div class="relative flex-1 min-w-[200px]">
                     <i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
                     <input type="text" id="leaves-search" name="q" value="{{ q }}"
                         hx-get="/leaves?tab=my_leaves"
                         hx-trigger="keyup changed delay:450ms, search"
                         hx-target="#myLeavesTableContainer"
-                        hx-include="#leaves-status-filter"
+                        hx-include="#leaves-status-filter, #leaves-date-filter, #leaves-month-filter, #leaves-year-filter"
                         placeholder="Search leaves by category, date, or reason..." class="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 focus:border-teal-500 bg-white">
                 </div>
 
-                <div class="flex items-center space-x-2">
-                    <label class="text-xs font-bold text-slate-600">Status:</label>
+                <div class="flex flex-wrap items-center gap-2">
+                    <div class="flex items-center space-x-1.5 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 shadow-2xs">
+                        <input type="date" id="leaves-date-filter" name="date" value="{{ selected_date }}"
+                            hx-get="/leaves?tab=my_leaves"
+                            hx-trigger="change"
+                            hx-target="#myLeavesTableContainer"
+                            hx-include="#leaves-search, #leaves-status-filter, #leaves-month-filter, #leaves-year-filter"
+                            class="text-xs bg-transparent text-slate-800 font-mono font-semibold focus:outline-none">
+                        <button type="button" onclick="setLeavesToday('leaves-date-filter')" class="px-2 py-0.5 rounded text-[11px] font-bold text-teal-800 bg-teal-100 hover:bg-teal-200 border border-teal-300 cursor-pointer">Today</button>
+                        <button type="button" onclick="clearLeavesDate('leaves-date-filter')" title="Reset date filter" aria-label="Reset date filter" class="p-1 rounded text-slate-500 bg-slate-100 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 border border-slate-300 cursor-pointer transition-colors flex items-center justify-center"><i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i></button>
+                    </div>
+                    <select id="leaves-month-filter" name="month"
+                        hx-get="/leaves?tab=my_leaves"
+                        hx-trigger="change"
+                        hx-target="#myLeavesTableContainer"
+                        hx-include="#leaves-search, #leaves-status-filter, #leaves-date-filter, #leaves-year-filter"
+                        data-custom-select="true" class="custom-select w-32 text-xs">
+                        <option value="0" {% if not selected_month %}selected{% endif %}>All Months</option>
+                        {% for m_idx, m_name in [(1,'Jan'),(2,'Feb'),(3,'Mar'),(4,'Apr'),(5,'May'),(6,'Jun'),(7,'Jul'),(8,'Aug'),(9,'Sep'),(10,'Oct'),(11,'Nov'),(12,'Dec')] %}
+                        <option value="{{ m_idx }}" {% if selected_month == m_idx %}selected{% endif %}>{{ m_name }}</option>
+                        {% endfor %}
+                    </select>
+                    <select id="leaves-year-filter" name="year"
+                        hx-get="/leaves?tab=my_leaves"
+                        hx-trigger="change"
+                        hx-target="#myLeavesTableContainer"
+                        hx-include="#leaves-search, #leaves-status-filter, #leaves-date-filter, #leaves-month-filter"
+                        data-custom-select="true" class="custom-select w-28 text-xs">
+                        {% for yr in available_years %}
+                        <option value="{{ yr }}" {% if selected_year == yr %}selected{% endif %}>{{ yr }}</option>
+                        {% endfor %}
+                    </select>
                     <select id="leaves-status-filter" name="status_filter"
                         hx-get="/leaves?tab=my_leaves"
                         hx-trigger="change"
                         hx-target="#myLeavesTableContainer"
-                        hx-include="#leaves-search"
-                        data-custom-select="true" class="custom-select w-44">
+                        hx-include="#leaves-search, #leaves-date-filter, #leaves-month-filter, #leaves-year-filter"
+                        data-custom-select="true" class="custom-select w-36">
                         <option value="all">All Statuses</option>
                         <option value="approved" {% if status_filter == 'approved' %}selected{% endif %}>Approved</option>
                         <option value="pending" {% if status_filter == 'pending' %}selected{% endif %}>Pending</option>
@@ -336,28 +343,58 @@
         </div>
 
         <!-- Tab Content 2: My WFH Requests -->
-        <div id="tab-content-my_wfh" class="tab-pane p-5 sm:p-6 space-y-4 hidden">
+        <div id="tab-content-my_wfh" class="tab-pane p-5 sm:p-6 space-y-4 {% if tab != 'my_wfh' %}hidden{% endif %}">
             
-            <!-- Controls Bar: Search & Status Filters -->
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3">
-                <div class="relative flex-1 max-w-sm">
+            <!-- Controls Bar: Search, Date/Month/Year & Status Filters -->
+            <div class="flex flex-wrap items-center justify-between gap-2.5 pb-3">
+                <div class="relative flex-1 min-w-[200px]">
                     <i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
                     <input type="text" id="wfh-search" name="q" value="{{ q }}"
                         hx-get="/leaves?tab=my_wfh"
                         hx-trigger="keyup changed delay:450ms, search"
                         hx-target="#myWfhTableContainer"
-                        hx-include="#wfh-status-filter"
+                        hx-include="#wfh-status-filter, #wfh-date-filter, #wfh-month-filter, #wfh-year-filter"
                         placeholder="Search WFH by date, reason, or type..." class="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 focus:border-teal-500 bg-white">
                 </div>
 
-                <div class="flex items-center space-x-2">
-                    <label class="text-xs font-bold text-slate-600">Status:</label>
+                <div class="flex flex-wrap items-center gap-2">
+                    <div class="flex items-center space-x-1.5 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 shadow-2xs">
+                        <input type="date" id="wfh-date-filter" name="date" value="{{ selected_date }}"
+                            hx-get="/leaves?tab=my_wfh"
+                            hx-trigger="change"
+                            hx-target="#myWfhTableContainer"
+                            hx-include="#wfh-search, #wfh-status-filter, #wfh-month-filter, #wfh-year-filter"
+                            class="text-xs bg-transparent text-slate-800 font-mono font-semibold focus:outline-none">
+                        <button type="button" onclick="setLeavesToday('wfh-date-filter')" class="px-2 py-0.5 rounded text-[11px] font-bold text-teal-800 bg-teal-100 hover:bg-teal-200 border border-teal-300 cursor-pointer">Today</button>
+                        <button type="button" onclick="clearLeavesDate('wfh-date-filter')" title="Reset date filter" aria-label="Reset date filter" class="p-1 rounded text-slate-500 bg-slate-100 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 border border-slate-300 cursor-pointer transition-colors flex items-center justify-center"><i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i></button>
+                    </div>
+                    <select id="wfh-month-filter" name="month"
+                        hx-get="/leaves?tab=my_wfh"
+                        hx-trigger="change"
+                        hx-target="#myWfhTableContainer"
+                        hx-include="#wfh-search, #wfh-status-filter, #wfh-date-filter, #wfh-year-filter"
+                        data-custom-select="true" class="custom-select w-32 text-xs">
+                        <option value="0" {% if not selected_month %}selected{% endif %}>All Months</option>
+                        {% for m_idx, m_name in [(1,'Jan'),(2,'Feb'),(3,'Mar'),(4,'Apr'),(5,'May'),(6,'Jun'),(7,'Jul'),(8,'Aug'),(9,'Sep'),(10,'Oct'),(11,'Nov'),(12,'Dec')] %}
+                        <option value="{{ m_idx }}" {% if selected_month == m_idx %}selected{% endif %}>{{ m_name }}</option>
+                        {% endfor %}
+                    </select>
+                    <select id="wfh-year-filter" name="year"
+                        hx-get="/leaves?tab=my_wfh"
+                        hx-trigger="change"
+                        hx-target="#myWfhTableContainer"
+                        hx-include="#wfh-search, #wfh-status-filter, #wfh-date-filter, #wfh-month-filter"
+                        data-custom-select="true" class="custom-select w-28 text-xs">
+                        {% for yr in available_years %}
+                        <option value="{{ yr }}" {% if selected_year == yr %}selected{% endif %}>{{ yr }}</option>
+                        {% endfor %}
+                    </select>
                     <select id="wfh-status-filter" name="status_filter"
                         hx-get="/leaves?tab=my_wfh"
                         hx-trigger="change"
                         hx-target="#myWfhTableContainer"
-                        hx-include="#wfh-search"
-                        data-custom-select="true" class="custom-select w-44">
+                        hx-include="#wfh-search, #wfh-date-filter, #wfh-month-filter, #wfh-year-filter"
+                        data-custom-select="true" class="custom-select w-36">
                         <option value="all">All Statuses</option>
                         <option value="approved" {% if status_filter == 'approved' %}selected{% endif %}>Approved</option>
                         <option value="pending" {% if status_filter == 'pending' %}selected{% endif %}>Pending</option>
@@ -374,7 +411,7 @@
 
         {% if is_approver %}
         <!-- Tab Content 3: Approvals Queue (Admins & Managers) -->
-        <div id="tab-content-approvals" class="tab-pane p-5 sm:p-6 space-y-5 hidden">
+        <div id="tab-content-approvals" class="tab-pane p-5 sm:p-6 space-y-5 {% if tab != 'approvals' %}hidden{% endif %}">
             
             <!-- Approvals Sub-Header with Dynamic Search & Horizontal Pill Switcher -->
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200/80">
@@ -440,8 +477,15 @@
                                 </td>
 
                                 <td class="px-5 py-3.5 whitespace-nowrap font-mono">
-                                    <div class="font-bold text-slate-900 text-xs">{{ pl.start_date }} → {{ pl.end_date }}</div>
-                                    <div class="text-[10px] text-teal-800 font-semibold">{{ pl.total_days }} day(s) duration</div>
+                                    <div class="flex items-center space-x-1.5">
+                                        <button type="button" onclick="openLeavesCalendarModal({{ pl.employee.id }})" title="View {{ pl.employee.name }}'s Calendar" class="p-1.5 -ml-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 hover:text-teal-800 transition-colors cursor-pointer shadow-2xs shrink-0">
+                                            <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
+                                        </button>
+                                        <div>
+                                            <div class="font-bold text-slate-900 text-xs">{{ pl.start_date }} → {{ pl.end_date }}</div>
+                                            <div class="text-[10px] text-teal-800 font-semibold">{{ pl.total_days }} day(s) duration</div>
+                                        </div>
+                                    </div>
                                 </td>
 
                                 <td class="px-5 py-3.5 text-slate-700 max-w-xs cursor-pointer group"
@@ -519,7 +563,12 @@
                                 </td>
 
                                 <td class="px-5 py-3.5 whitespace-nowrap font-mono">
-                                    <div class="font-bold text-slate-900 text-xs">{{ pw.start_date }} → {{ pw.end_date }}</div>
+                                    <div class="flex items-center space-x-1.5">
+                                        <button type="button" onclick="openLeavesCalendarModal({{ pw.employee.id }})" title="View {{ pw.employee.name }}'s Calendar" class="p-1.5 -ml-1 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 hover:text-teal-800 transition-colors cursor-pointer shadow-2xs shrink-0">
+                                            <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
+                                        </button>
+                                        <div class="font-bold text-slate-900 text-xs">{{ pw.start_date }} → {{ pw.end_date }}</div>
+                                    </div>
                                 </td>
 
                                 <td class="px-5 py-3.5 whitespace-nowrap font-mono">
@@ -577,58 +626,74 @@
         {% endif %}
 
         {% if is_approver %}
-        <!-- Tab Content 4: Who is Off / WFH Today (Approvers/Management Only) -->
-        <div id="tab-content-today_status" class="tab-pane p-5 sm:p-6 space-y-6 hidden">
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                
-                <!-- Working From Home Today Card -->
-                <div class="bg-teal-50/30 rounded-2xl p-5 border border-teal-200/80 shadow-2xs flex flex-col justify-between">
-                    <div>
-                        <div class="flex items-center justify-between pb-3 border-b border-teal-100 mb-3">
-                            <div class="flex items-center space-x-2.5">
-                                <div class="p-2 rounded-xl bg-teal-100/80 text-teal-800">
-                                    <i data-lucide="home" class="w-4 h-4"></i>
-                                </div>
-                                <div>
-                                    <h4 class="text-sm font-bold text-slate-900 font-heading">Working Remotely Today</h4>
-                                    <p class="text-[11px] text-slate-500">Authorized WFH with remote punch enabled</p>
-                                </div>
-                            </div>
-                            <span class="px-2.5 py-0.5 rounded-full text-xs font-bold font-mono bg-teal-100 text-teal-800">
-                                {{ active_today_wfh|length }} Active
-                            </span>
+        <!-- Tab Content: Team Records Ledger (Subordinates' Leaves & WFH) -->
+        <div id="tab-content-team_history" class="tab-pane p-5 sm:p-6 space-y-4 {% if tab != 'team_history' %}hidden{% endif %}">
+            <!-- Filter & Search Toolbar for Team History -->
+            <div class="bg-white rounded-xl p-3 sm:p-4 border border-slate-200 shadow-card">
+                <div class="flex flex-col lg:flex-row gap-2.5 items-stretch lg:items-center justify-between">
+                    <div class="relative flex-1 min-w-[260px]">
+                        <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                            <i data-lucide="search" class="w-4 h-4"></i>
                         </div>
-
-                        <div class="space-y-2.5 max-h-96 overflow-y-auto pr-1">
-                            {% for aw in active_today_wfh %}
-                            <div class="flex items-center justify-between p-3 rounded-xl bg-white border border-teal-100 shadow-2xs hover:border-teal-300 transition-all">
-                                <div class="flex items-center space-x-3 min-w-0">
-                                    <div class="w-9 h-9 rounded-xl bg-teal-700 text-white flex items-center justify-center font-bold text-xs font-heading shrink-0 shadow-2xs">
-                                        {{ aw.employee.name[0]|upper }}
-                                    </div>
-                                    <div class="min-w-0 flex-1 truncate">
-                                        <p class="text-xs font-bold text-slate-900 truncate">{{ aw.employee.name }}</p>
-                                        <p class="text-[11px] text-slate-500 truncate">{{ aw.employee.department.name if aw.employee.department else 'General' }}</p>
-                                    </div>
-                                </div>
-                                <div class="text-right shrink-0 pl-3">
-                                    <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold font-mono bg-teal-50 text-teal-700 border border-teal-200">
-                                        {{ aw.start_date }} → {{ aw.end_date }}
-                                    </span>
-                                </div>
-                            </div>
-                            {% else %}
-                            <div class="py-10 text-center text-slate-500">
-                                <i data-lucide="building" class="w-8 h-8 mx-auto text-slate-300 mb-2"></i>
-                                <p class="text-xs font-semibold text-slate-700">No Remote WFH Shifts Today</p>
-                                <p class="text-[11px] text-slate-400">All workforce members are scheduled on standard office presence.</p>
-                            </div>
-                            {% endfor %}
+                        <input type="text" id="leavesSearch" name="q" value="{{ q }}"
+                            hx-get="/leaves?scope=team&tab=team_history"
+                            hx-trigger="keyup changed delay:450ms, search"
+                            hx-target="#teamHistoryTableContainer"
+                            hx-include="#roleFilter, #departmentFilter, #statusFilter, #typeFilter, #teamDateFilter, #teamMonthFilter, #teamYearFilter"
+                            hx-push-url="true"
+                            hx-indicator="#leaves-search-spinner"
+                            placeholder="Search by employee name, ID (#0001), department, or reason..."
+                            class="w-full pl-9 pr-9 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl text-slate-900 placeholder-slate-400 font-medium focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 shadow-2xs hover:border-teal-500 transition-colors">
+                        <div id="leaves-search-spinner" class="htmx-indicator absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-teal-700">
+                            <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>
                         </div>
                     </div>
-                </div>
 
-                <!-- On Leave Today Card -->
+                    <div class="flex flex-wrap items-center gap-2 shrink-0">
+                        <!-- Date + Today Filter -->
+                        <div class="flex items-center space-x-1.5 bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 shadow-2xs">
+                            <input type="date" id="teamDateFilter" name="date" value="{{ selected_date }}"
+                                hx-get="/leaves?scope=team&tab=team_history"
+                                hx-trigger="change"
+                                hx-target="#teamHistoryTableContainer"
+                                hx-include="#leavesSearch, #typeFilter, #roleFilter, #departmentFilter, #statusFilter, #teamMonthFilter, #teamYearFilter"
+                                hx-push-url="true"
+                                hx-indicator="#leaves-search-spinner"
+                                class="text-xs bg-transparent text-slate-800 font-mono font-semibold focus:outline-none">
+                            <button type="button" onclick="setLeavesToday('teamDateFilter')" class="px-2 py-0.5 rounded text-[11px] font-bold text-teal-800 bg-teal-100 hover:bg-teal-200 border border-teal-300 cursor-pointer">Today</button>
+                            <button type="button" onclick="clearLeavesDate('teamDateFilter')" title="Reset date filter" aria-label="Reset date filter" class="p-1 rounded text-slate-500 bg-slate-100 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 border border-slate-300 cursor-pointer transition-colors flex items-center justify-center"><i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i></button>
+                        </div>
+
+                        <!-- Unified Filters Modal Trigger -->
+                        <button type="button" id="openTeamFiltersBtn" onclick="openTeamFiltersModal()"
+                            class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:border-teal-500 hover:bg-teal-50/50 text-xs font-bold text-slate-700 flex items-center space-x-2 shadow-2xs transition-colors cursor-pointer">
+                            <i data-lucide="sliders-horizontal" class="w-4 h-4 text-teal-700"></i>
+                            <span>Filters</span>
+                            <span id="teamFiltersBadge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-teal-600 text-white leading-none">0</span>
+                        </button>
+                    </div>
+                </div>
+                <!-- Hidden HTMX trigger used by Filters Modal Apply/Reset -->
+                <div id="teamFilterTrigger"
+                    hx-get="/leaves?scope=team&tab=team_history"
+                    hx-trigger="applyFilters"
+                    hx-target="#teamHistoryTableContainer"
+                    hx-include="#leavesSearch, #teamDateFilter, #teamMonthFilter, #teamYearFilter, #typeFilter, #roleFilter, #departmentFilter, #statusFilter"
+                    hx-push-url="true"
+                    hx-indicator="#leaves-search-spinner"
+                    class="hidden"></div>
+            </div>
+
+            {% include "leaves/partials/_team_history_table.html" %}
+        </div>
+        {% endif %}
+
+        {% if is_approver %}
+        <!-- Tab Content 4: Who is Off / WFH Today (Approvers/Management Only) -->
+        <div id="tab-content-today_status" class="tab-pane p-5 sm:p-6 space-y-6 {% if tab != 'today_status' %}hidden{% endif %}">
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                
+                <!-- On Leave Today Card (Leaves First) -->
                 <div class="bg-rose-50/30 rounded-2xl p-5 border border-rose-200/80 shadow-2xs flex flex-col justify-between">
                     <div>
                         <div class="flex items-center justify-between pb-3 border-b border-rose-100 mb-3">
@@ -658,10 +723,13 @@
                                         <p class="text-[11px] text-slate-500 truncate">{{ al.leave_type.name if al.leave_type else 'Leave' }}</p>
                                     </div>
                                 </div>
-                                <div class="text-right shrink-0 pl-3">
+                                <div class="flex items-center space-x-2 shrink-0 pl-3">
                                     <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold font-mono bg-rose-50 text-rose-700 border border-rose-200">
                                         {{ al.start_date }} → {{ al.end_date }}
                                     </span>
+                                    <button type="button" onclick="openLeavesCalendarModal({{ al.employee.id }})" title="View {{ al.employee.name }}'s Calendar" class="p-1.5 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 hover:text-teal-800 transition-colors cursor-pointer shadow-2xs">
+                                        <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
+                                    </button>
                                 </div>
                             </div>
                             {% else %}
@@ -675,35 +743,128 @@
                     </div>
                 </div>
 
+                <!-- Working From Home Today Card (WFH Second) -->
+                <div class="bg-teal-50/30 rounded-2xl p-5 border border-teal-200/80 shadow-2xs flex flex-col justify-between">
+                    <div>
+                        <div class="flex items-center justify-between pb-3 border-b border-teal-100 mb-3">
+                            <div class="flex items-center space-x-2.5">
+                                <div class="p-2 rounded-xl bg-teal-100/80 text-teal-800">
+                                    <i data-lucide="home" class="w-4 h-4"></i>
+                                </div>
+                                <div>
+                                    <h4 class="text-sm font-bold text-slate-900 font-heading">Working Remotely Today</h4>
+                                    <p class="text-[11px] text-slate-500">Authorized WFH with remote punch enabled</p>
+                                </div>
+                            </div>
+                            <span class="px-2.5 py-0.5 rounded-full text-xs font-bold font-mono bg-teal-100 text-teal-800">
+                                {{ active_today_wfh|length }} Active
+                            </span>
+                        </div>
+
+                        <div class="space-y-2.5 max-h-96 overflow-y-auto pr-1">
+                            {% for aw in active_today_wfh %}
+                            <div class="flex items-center justify-between p-3 rounded-xl bg-white border border-teal-100 shadow-2xs hover:border-teal-300 transition-all">
+                                <div class="flex items-center space-x-3 min-w-0">
+                                    <div class="w-9 h-9 rounded-xl bg-teal-700 text-white flex items-center justify-center font-bold text-xs font-heading shrink-0 shadow-2xs">
+                                        {{ aw.employee.name[0]|upper }}
+                                    </div>
+                                    <div class="min-w-0 flex-1 truncate">
+                                        <p class="text-xs font-bold text-slate-900 truncate">{{ aw.employee.name }}</p>
+                                        <p class="text-[11px] text-slate-500 truncate">{{ aw.employee.department.name if aw.employee.department else 'General' }}</p>
+                                    </div>
+                                </div>
+                                <div class="flex items-center space-x-2 shrink-0 pl-3">
+                                    <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold font-mono bg-teal-50 text-teal-700 border border-teal-200">
+                                        {{ aw.start_date }} → {{ aw.end_date }}
+                                    </span>
+                                    <button type="button" onclick="openLeavesCalendarModal({{ aw.employee.id }})" title="View {{ aw.employee.name }}'s Calendar" class="p-1.5 rounded-lg bg-teal-50 text-teal-700 border border-teal-200 hover:bg-teal-100 hover:text-teal-800 transition-colors cursor-pointer shadow-2xs">
+                                        <i data-lucide="calendar" class="w-3.5 h-3.5"></i>
+                                    </button>
+                                </div>
+                            </div>
+                            {% else %}
+                            <div class="py-10 text-center text-slate-500">
+                                <i data-lucide="building" class="w-8 h-8 mx-auto text-slate-300 mb-2"></i>
+                                <p class="text-xs font-semibold text-slate-700">No Remote WFH Shifts Today</p>
+                                <p class="text-[11px] text-slate-400">All workforce members are scheduled on standard office presence.</p>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
+
             </div>
         </div>
         {% endif %}
 
         <!-- Tab Content 5: Staff Leave Entitlements & Balances (Admin & Manager) -->
         {% if is_approver %}
-        <div id="tab-content-team_balances" class="tab-pane hidden p-5 sm:p-6 space-y-4">
+        <div id="tab-content-team_balances" class="tab-pane p-5 sm:p-6 space-y-4 {% if tab != 'team_balances' %}hidden{% endif %}">
             <!-- Controls Bar: Search & Department Filter -->
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3">
-                <div class="relative flex-1 max-w-sm">
-                    <i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"></i>
+            <div class="bg-white rounded-xl p-3 sm:p-4 border border-slate-200 shadow-card flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+                <!-- Search Input -->
+                <div class="relative flex-1 min-w-[240px]">
+                    <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                        <i data-lucide="search" class="w-4 h-4"></i>
+                    </div>
                     <input type="text" id="team-balance-search" name="q" value="{{ q }}"
-                        hx-get="/leaves?tab=team_balances"
+                        hx-get="/leaves?scope=team&tab=team_balances"
                         hx-trigger="keyup changed delay:450ms, search"
                         hx-target="#teamBalancesTableContainer"
-                        placeholder="Search staff by name, code, or department..." class="w-full pl-9 pr-3 py-2 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 focus:border-teal-500 bg-white">
+                        hx-include="#teamBalancesDeptFilter, #teamBalancesRoleFilter"
+                        hx-push-url="true"
+                        hx-indicator="#team-balances-spinner"
+                        placeholder="Search staff by name, code, or department..."
+                        class="w-full pl-9 pr-9 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl text-slate-900 placeholder-slate-400 font-medium focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 shadow-2xs hover:border-teal-500 transition-colors">
+                    <div id="team-balances-spinner" class="htmx-indicator absolute inset-y-0 right-0 pr-3.5 flex items-center pointer-events-none text-teal-700">
+                        <i data-lucide="loader-2" class="w-4 h-4 animate-spin"></i>
+                    </div>
                 </div>
 
-                <div class="flex items-center space-x-2">
-                    <span class="text-xs font-semibold text-slate-500">Active Policy Year:</span>
-                    <span class="px-2.5 py-1 rounded-md text-xs font-bold font-mono bg-teal-100 text-teal-800 border border-teal-200">
-                        {{ selected_year }}
-                    </span>
-                    <a href="/leaves/balances/export-excel?year={{ selected_year }}" class="inline-flex items-center px-3 py-1.5 rounded-xl text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 shadow-2xs transition-colors cursor-pointer" title="Export Staff Quotas and Balances as Excel Spreadsheet">
+                <!-- Filters & Action Group -->
+                <div class="flex flex-wrap items-center gap-2.5">
+                    {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
+                    <div class="flex items-center space-x-1.5">
+                        <label for="teamBalancesDeptFilter" class="text-[11px] font-bold text-slate-500 uppercase tracking-wider shrink-0 hidden xs:inline">Dept:</label>
+                        <select id="teamBalancesDeptFilter" name="department_id"
+                            hx-get="/leaves?scope=team&tab=team_balances"
+                            hx-trigger="change"
+                            hx-target="#teamBalancesTableContainer"
+                            hx-include="#team-balance-search, #teamBalancesRoleFilter"
+                            hx-push-url="true"
+                            class="custom-select text-xs bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-900 font-semibold focus:outline-none focus:border-teal-600 shadow-2xs">
+                            <option value="">All Departments</option>
+                            {% for d in all_departments %}
+                            <option value="{{ d.id }}" {% if selected_dept_id == d.id %}selected{% endif %}>{{ d.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="flex items-center space-x-1.5">
+                        <label for="teamBalancesRoleFilter" class="text-[11px] font-bold text-slate-500 uppercase tracking-wider shrink-0 hidden xs:inline">Role:</label>
+                        <select id="teamBalancesRoleFilter" name="role"
+                            hx-get="/leaves?scope=team&tab=team_balances"
+                            hx-trigger="change"
+                            hx-target="#teamBalancesTableContainer"
+                            hx-include="#team-balance-search, #teamBalancesDeptFilter"
+                            hx-push-url="true"
+                            class="custom-select text-xs bg-white border border-slate-300 rounded-xl px-2.5 py-1.5 text-slate-900 font-semibold focus:outline-none focus:border-teal-600 shadow-2xs">
+                            <option value="all">All Roles</option>
+                            <option value="manager" {% if selected_role == 'manager' %}selected{% endif %}>Managers</option>
+                            <option value="hr" {% if selected_role == 'hr' %}selected{% endif %}>HR Staff</option>
+                            <option value="employee" {% if selected_role == 'employee' %}selected{% endif %}>Employees</option>
+                            <option value="intern" {% if selected_role == 'intern' %}selected{% endif %}>Interns</option>
+                        </select>
+                    </div>
+                    {% endif %}
+
+                    <a href="/leaves/balances/export-excel?year={{ selected_year }}" class="inline-flex items-center px-3 py-2 rounded-xl text-xs font-bold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 shadow-2xs transition-colors cursor-pointer" title="Export Staff Quotas and Balances as Excel Spreadsheet">
                         <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5 mr-1.5 text-emerald-600"></i> Export Balances
                     </a>
+
                     {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
-                    <button onclick="openBulkAllocationModal('quota')" class="inline-flex items-center px-3 py-1.5 rounded-xl text-xs font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors cursor-pointer">
-                        <i data-lucide="layers" class="w-3.5 h-3.5 mr-1.5 text-amber-600"></i> Bulk Update Quotas
+                    <button type="button" onclick="openBulkAllocationModal('quota')" class="inline-flex items-center px-3 py-2 rounded-xl text-xs font-bold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-200 transition-colors cursor-pointer shadow-2xs" title="Bulk set or increment quotas for departments or all staff">
+                        <i data-lucide="sliders" class="w-3.5 h-3.5 mr-1.5 text-amber-600"></i> Bulk Update Quotas
                     </button>
                     {% endif %}
                 </div>
@@ -896,12 +1057,36 @@
             <div class="grid grid-cols-2 gap-3.5">
                 <div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">Start Date <span class="text-rose-500">*</span></label>
-                    <input type="date" name="start_date" required class="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 font-mono">
+                    <input type="date" name="start_date" id="wfh_start_date" required onchange="calculateWfhDuration()" class="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 font-mono">
                 </div>
                 <div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">End Date <span class="text-rose-500">*</span></label>
-                    <input type="date" name="end_date" required class="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 font-mono">
+                    <input type="date" name="end_date" id="wfh_end_date" required onchange="calculateWfhDuration()" class="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-500 font-mono">
                 </div>
+            </div>
+
+            <!-- Half-Day WFH Selector -->
+            <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-2">
+                <label class="flex items-center space-x-2.5 text-xs font-bold text-slate-800 cursor-pointer">
+                    <input type="checkbox" name="is_half_day" id="wfh_is_half_day_cb" value="true" onchange="toggleWfhHalfDayOptions()" class="rounded text-teal-600 focus:ring-teal-500 w-4 h-4">
+                    <span>Half-Day Session (0.5 Day)</span>
+                </label>
+
+                <div id="wfh_half_day_session_container" class="hidden items-center space-x-4 text-xs text-slate-700 pl-6 pt-1">
+                    <label class="flex items-center space-x-1.5 cursor-pointer font-medium">
+                        <input type="radio" name="half_day_session" value="first_half" checked class="text-teal-600 focus:ring-teal-500">
+                        <span>First Half (Morning)</span>
+                    </label>
+                    <label class="flex items-center space-x-1.5 cursor-pointer font-medium">
+                        <input type="radio" name="half_day_session" value="second_half" class="text-teal-600 focus:ring-teal-500">
+                        <span>Second Half (Afternoon)</span>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Calculated WFH Duration Summary -->
+            <div id="wfh-calc-banner" class="hidden p-3 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 font-medium">
+                <span id="wfh-calc-text">Duration: 1 Day(s)</span>
             </div>
 
             <div>
@@ -920,7 +1105,7 @@
                 <button type="button" onclick="closeRequestWfhModal()" class="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors">
                     Cancel
                 </button>
-                <button type="submit" class="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-[#008080] hover:bg-[#006666] shadow-sm transition-all active:scale-95">
+                <button type="submit" id="wfh-submit-btn" class="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-[#008080] hover:bg-[#006666] shadow-sm transition-all active:scale-95">
                     Submit WFH Request
                 </button>
             </div>
@@ -961,6 +1146,12 @@
                 <i data-lucide="plane-takeoff" class="w-4 h-4 text-teal-600"></i>
                 <span>Grant Leave Day</span>
             </button>
+            {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
+            <button type="button" onclick="switchBulkTab('quota')" id="bulk-tab-btn-quota" class="bulk-tab-btn flex-1 py-2 px-3 text-xs font-semibold rounded-xl transition-all flex items-center justify-center space-x-2 text-slate-600 hover:text-slate-900 cursor-pointer">
+                <i data-lucide="sliders" class="w-4 h-4 text-amber-600"></i>
+                <span>Update Quotas</span>
+            </button>
+            {% endif %}
         </div>
 
         <!-- Scrollable Form Container -->
@@ -1216,6 +1407,99 @@
                     </button>
                 </div>
             </form>
+
+            <!-- ============================================================= -->
+            <!-- TAB 3: ANNUAL LEAVE QUOTA BULK ALLOCATION & ADJUSTMENT -->
+            <!-- ============================================================= -->
+            <form id="bulk-form-quota" method="POST" action="/leaves/balances/bulk-allocate" class="bulk-pane space-y-4 hidden">
+                <input type="hidden" name="year" value="{{ selected_year }}">
+
+                <!-- Leave Category -->
+                <div>
+                    <label class="block text-xs font-bold text-slate-800 mb-1.5 uppercase tracking-wider">
+                        Leave Category <span class="text-rose-500">*</span>
+                    </label>
+                    <select name="leave_type_id" required data-custom-select="true" class="custom-select w-full">
+                        <option value="">-- Select Leave Category to Update --</option>
+                        {% for lt in leave_types %}
+                        <option value="{{ lt.id }}">{{ lt.name }} ({{ lt.code }}) &bull; Standard: {{ lt.default_days_per_year }}d</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <!-- Target Audience -->
+                <div>
+                    <label class="block text-xs font-bold text-slate-800 mb-1.5 uppercase tracking-wider">
+                        Target Audience <span class="text-rose-500">*</span>
+                    </label>
+                    <input type="hidden" name="target_type" id="quota-target-type-val" value="all">
+                    <div class="grid grid-cols-2 gap-2">
+                        <button type="button" onclick="setBulkTargetType('quota', 'all')" id="quota-target-btn-all" class="quota-target-btn py-2.5 px-3 rounded-xl border font-bold text-xs flex items-center justify-center space-x-1.5 transition-all cursor-pointer bg-[#008080] text-white border-[#008080] shadow-xs">
+                            <i data-lucide="users" class="w-4 h-4"></i>
+                            <span>All Company Staff</span>
+                        </button>
+                        <button type="button" onclick="setBulkTargetType('quota', 'department')" id="quota-target-btn-department" class="quota-target-btn py-2.5 px-3 rounded-xl border font-bold text-xs flex items-center justify-center space-x-1.5 transition-all cursor-pointer bg-white text-slate-700 border-slate-300 hover:bg-slate-50">
+                            <i data-lucide="building-2" class="w-4 h-4 text-slate-500"></i>
+                            <span>Specific Department</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Conditional Department Dropdown -->
+                <div id="quota-target-dept-box" class="hidden">
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Select Department <span class="text-rose-500">*</span></label>
+                    <select name="department_id" data-custom-select="true" class="custom-select w-full">
+                        <option value="">-- Choose Department --</option>
+                        {% for d in all_departments %}
+                        <option value="{{ d.id }}" {% if d.code %}data-badge="{{ d.code }}"{% endif %}>{{ d.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <!-- Allocation Mode: Set Fixed vs Add Bonus -->
+                <div>
+                    <label class="block text-xs font-bold text-slate-800 mb-1.5 uppercase tracking-wider">
+                        Quota Adjustment Mode <span class="text-rose-500">*</span>
+                    </label>
+                    <input type="hidden" name="allocation_mode" id="quota-allocation-mode-val" value="set_fixed">
+                    <div class="grid grid-cols-2 gap-2.5">
+                        <button type="button" onclick="setQuotaMode('set_fixed')" id="quota-mode-btn-set_fixed" class="quota-mode-btn text-left p-3 rounded-xl border font-bold text-xs transition-all cursor-pointer bg-[#008080] text-white border-[#008080] shadow-xs">
+                            <div class="flex items-center space-x-1.5">
+                                <i data-lucide="sliders" class="w-4 h-4"></i>
+                                <span>Set Total Yearly Quota</span>
+                            </div>
+                            <span class="text-[11px] font-normal opacity-90 block mt-0.5">Overrides total annual days (e.g. 15d).</span>
+                        </button>
+                        <button type="button" onclick="setQuotaMode('add_bonus')" id="quota-mode-btn-add_bonus" class="quota-mode-btn text-left p-3 rounded-xl border font-bold text-xs transition-all cursor-pointer bg-white text-slate-700 border-slate-300 hover:bg-slate-50">
+                            <div class="flex items-center space-x-1.5">
+                                <i data-lucide="plus-circle" class="w-4 h-4"></i>
+                                <span>Add Bonus / Extra Days</span>
+                            </div>
+                            <span class="text-[11px] font-normal text-slate-500 block mt-0.5">Increments current quota (e.g. +2d bonus).</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Number of Days Input -->
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">
+                        Days to Allocate / Add <span class="text-rose-500">*</span>
+                    </label>
+                    <input type="number" step="0.5" min="0.5" max="365" name="days" value="12" required class="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-300 focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/20 font-mono font-bold text-slate-900 bg-white">
+                    <p class="text-[11px] text-slate-500 mt-1">Leaves already availed this year by employees will not be wiped or recalculated.</p>
+                </div>
+
+                <!-- Footer / Actions -->
+                <div class="flex items-center justify-end space-x-3 pt-3 border-t border-slate-100">
+                    <button type="button" onclick="closeBulkAllocationModal()" class="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer">
+                        Cancel
+                    </button>
+                    <button type="submit" class="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 shadow-sm transition-all active:scale-95 cursor-pointer flex items-center space-x-2">
+                        <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+                        <span>Apply Quota Updates</span>
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 </div>
@@ -1457,6 +1741,94 @@
 {% endif %}
 
 <script>
+    // Scope Switching Helper (Dual-Mode Team vs Personal)
+    function setLeavesToday(inputId) {
+        const el = document.getElementById(inputId);
+        if (!el) return;
+        const now = new Date();
+        const yyyy = now.getFullYear();
+        const mm = String(now.getMonth() + 1).padStart(2, '0');
+        const dd = String(now.getDate()).padStart(2, '0');
+        el.value = `${yyyy}-${mm}-${dd}`;
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function clearLeavesDate(inputId) {
+        const el = document.getElementById(inputId);
+        if (!el) return;
+        if (!el.value) return;
+        el.value = '';
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function exportLeavesExcel() {
+        const scope = document.getElementById('scopeFilter')?.value || '{{ selected_scope }}';
+        const activeBtn = document.querySelector('.tab-btn.border-teal-600');
+        const activeTab = activeBtn ? activeBtn.id.replace('tab-btn-', '') : (scope === 'team' ? 'team_history' : 'my_leaves');
+
+        if (activeTab === 'team_balances') {
+            const bParams = new URLSearchParams({ year: '{{ selected_year }}' });
+            const bDept = document.getElementById('teamBalancesDeptFilter')?.value;
+            if (bDept) bParams.set('department_id', bDept);
+            const bRole = document.getElementById('teamBalancesRoleFilter')?.value;
+            if (bRole) bParams.set('role', bRole);
+            const bQ = document.getElementById('team-balance-search')?.value?.trim();
+            if (bQ) bParams.set('q', bQ);
+            window.location.href = '/leaves/balances/export-excel?' + bParams.toString();
+            return;
+        }
+
+        const params = new URLSearchParams({ scope, tab: activeTab });
+
+        if (scope === 'my') {
+            const isWfh = activeTab === 'my_wfh';
+            params.set('type_filter', isWfh ? 'wfh' : 'leave');
+            const yrEl = document.getElementById(isWfh ? 'wfh-year-filter' : 'leaves-year-filter');
+            params.set('year', yrEl?.value || '{{ selected_year }}');
+            const mEl = document.getElementById(isWfh ? 'wfh-month-filter' : 'leaves-month-filter');
+            if (mEl && mEl.value && mEl.value !== '0') params.set('month', mEl.value);
+            const dEl = document.getElementById(isWfh ? 'wfh-date-filter' : 'leaves-date-filter');
+            if (dEl && dEl.value) params.set('date', dEl.value);
+            const sEl = document.getElementById(isWfh ? 'wfh-status-filter' : 'leaves-status-filter');
+            if (sEl && sEl.value) params.set('status', sEl.value);
+            const qEl = document.getElementById(isWfh ? 'wfh-search' : 'leaves-search');
+            if (qEl && qEl.value.trim()) params.set('q', qEl.value.trim());
+        } else if (activeTab === 'approvals' || activeTab === 'today_status') {
+            params.set('year', '{{ selected_year }}');
+            params.set('type_filter', 'all');
+        } else {
+            params.set('type_filter', document.getElementById('typeFilter')?.value || 'all');
+            params.set('year', document.getElementById('teamYearFilter')?.value || '{{ selected_year }}');
+            const mEl = document.getElementById('teamMonthFilter');
+            if (mEl && mEl.value && mEl.value !== '0') params.set('month', mEl.value);
+            const dEl = document.getElementById('teamDateFilter');
+            if (dEl && dEl.value) params.set('date', dEl.value);
+            const rEl = document.getElementById('roleFilter');
+            if (rEl && rEl.value) params.set('role', rEl.value);
+            const deptEl = document.getElementById('departmentFilter');
+            if (deptEl && deptEl.value) params.set('dept_id', deptEl.value);
+            const sEl = document.getElementById('statusFilter');
+            if (sEl && sEl.value) params.set('status', sEl.value);
+            const qEl = document.getElementById('leavesSearch');
+            if (qEl && qEl.value.trim()) params.set('q', qEl.value.trim());
+        }
+        window.location.href = '/leaves/export-excel?' + params.toString();
+    }
+
+    function setScope(newScope) {
+        const scopeInput = document.getElementById('scopeFilter');
+        if (scopeInput) scopeInput.value = newScope;
+        const url = new URL(window.location.href);
+        url.searchParams.set('scope', newScope);
+        if (newScope === 'team') {
+            url.searchParams.set('tab', 'approvals');
+        } else {
+            url.searchParams.set('tab', 'my_leaves');
+        }
+        url.searchParams.set('page', '1');
+        window.location.href = url.toString();
+    }
+
     // Tab Switching Helper
     function switchTab(tabName) {
         document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -1471,6 +1843,11 @@
             activeBtn.classList.remove('border-transparent', 'text-slate-500', 'hover:text-slate-800', 'hover:bg-slate-100/80');
             activeBtn.classList.add('border-teal-600', 'text-teal-900', 'bg-white', 'font-bold');
             activePane.classList.remove('hidden');
+            try {
+                const url = new URL(window.location.href);
+                url.searchParams.set('tab', tabName);
+                window.history.replaceState({}, '', url.toString());
+            } catch (e) {}
         }
     }
 
@@ -1873,14 +2250,23 @@
             const d1 = new Date(s.value);
             const d2 = new Date(e.value);
             if (!isNaN(d1) && !isNaN(d2) && d2 >= d1) {
+                const effEnd = isHalfDay ? s.value : e.value;
                 const diffTime = Math.abs(d2 - d1);
                 const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
-                const total = isHalfDay ? 0.5 : diffDays;
+                const fallbackTotal = isHalfDay ? 0.5 : diffDays;
 
-                if (banner && text) {
+                const applyCalcBanner = (total, weekOffs, holidays) => {
+                    if (!banner || !text) return;
                     banner.classList.remove('hidden');
 
-                    if (code !== 'LWP' && total > rem) {
+                    if (total <= 0) {
+                        banner.className = 'p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-medium flex items-start space-x-2';
+                        text.innerHTML = `<i data-lucide="calendar-off" class="w-4 h-4 text-amber-600 shrink-0 mt-0.5"></i> <div><strong>No Working Days:</strong> Selected dates fall only on week-offs (${weekOffs}) or declared holidays (${holidays}).</div>`;
+                        if (submitBtn) {
+                            submitBtn.disabled = true;
+                            submitBtn.classList.add('opacity-50', 'cursor-not-allowed', 'pointer-events-none');
+                        }
+                    } else if (code !== 'LWP' && total > rem) {
                         banner.className = 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 font-medium flex items-start space-x-2';
                         text.innerHTML = `<i data-lucide="alert-circle" class="w-4 h-4 text-rose-600 shrink-0 mt-0.5"></i> <div><strong>Insufficient Balance:</strong> You requested <strong>${total} day(s)</strong>, but have <strong>${rem} day(s)</strong> available for ${name}.</div>`;
                         if (submitBtn) {
@@ -1890,14 +2276,28 @@
                     } else {
                         banner.className = 'p-3 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 font-medium flex items-start space-x-2';
                         const quotaInfo = code === 'LWP' ? 'Unpaid LWP' : `Remaining Quota: ${rem} day(s)`;
-                        text.innerHTML = `<i data-lucide="calendar" class="w-4 h-4 text-teal-700 shrink-0 mt-0.5"></i> <div><strong>Duration:</strong> ${total} Day(s) (${isHalfDay ? 'Half-Day' : (diffDays === 1 ? 'Single Day' : diffDays + ' Days')}) &bull; <span class="text-teal-800 font-semibold">${quotaInfo}</span></div>`;
+                        const exclParts = [];
+                        if (holidays > 0) exclParts.push(`${holidays} Holiday`);
+                        if (weekOffs > 0) exclParts.push(`${weekOffs} Week-Off`);
+                        const exclNote = exclParts.length ? ` &bull; Excluded: ${exclParts.join(', ')}` : '';
+                        text.innerHTML = `<i data-lucide="calendar" class="w-4 h-4 text-teal-700 shrink-0 mt-0.5"></i> <div><strong>Duration:</strong> ${total} Working Day(s) (${isHalfDay ? 'Half-Day' : (total === 1 ? 'Single Day' : total + ' Days')})${exclNote} &bull; <span class="text-teal-800 font-semibold">${quotaInfo}</span></div>`;
                         if (submitBtn) {
                             submitBtn.disabled = false;
                             submitBtn.classList.remove('opacity-50', 'cursor-not-allowed', 'pointer-events-none');
                         }
                     }
                     if (typeof lucide !== 'undefined') lucide.createIcons();
-                }
+                };
+
+                applyCalcBanner(fallbackTotal, 0, 0);
+                fetch(`/leaves/preview-days?start_date=${encodeURIComponent(s.value)}&end_date=${encodeURIComponent(effEnd)}&is_half_day=${isHalfDay ? 'true' : 'false'}`)
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((data) => {
+                        if (data && typeof data.working_days === 'number') {
+                            applyCalcBanner(data.working_days, data.week_off_count || 0, data.holiday_count || 0);
+                        }
+                    })
+                    .catch(() => {});
             } else if (banner && text && d2 < d1) {
                 banner.classList.remove('hidden');
                 banner.className = 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 font-medium flex items-start space-x-2';
@@ -1952,6 +2352,11 @@
             modal.classList.remove('hidden');
             modal.classList.add('flex');
         }
+        const todayIso = new Date().toLocaleDateString('en-CA');
+        const ls = document.getElementById('leave_start_date');
+        const le = document.getElementById('leave_end_date');
+        if (ls) ls.min = todayIso;
+        if (le) le.min = todayIso;
         if (leaveTypeId) {
             const select = document.getElementById('modal-leave-type-select');
             if (select) {
@@ -1971,11 +2376,72 @@
         }
     }
 
+    function calculateWfhDuration() {
+        const s = document.getElementById('wfh_start_date');
+        const e = document.getElementById('wfh_end_date');
+        const isHalfDay = document.getElementById('wfh_is_half_day_cb')?.checked;
+        const banner = document.getElementById('wfh-calc-banner');
+        const text = document.getElementById('wfh-calc-text');
+        const submitBtn = document.getElementById('wfh-submit-btn');
+
+        if (!s || !e) return;
+        if (s.value) {
+            if (!e.value || isHalfDay) e.value = s.value;
+            const d1 = new Date(s.value);
+            const d2 = new Date(e.value);
+            if (!isNaN(d1) && !isNaN(d2) && d2 >= d1) {
+                const diffTime = Math.abs(d2 - d1);
+                const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) + 1;
+                const total = isHalfDay ? 0.5 : diffDays;
+                if (banner && text) {
+                    banner.classList.remove('hidden');
+                    banner.className = 'p-3 rounded-xl bg-teal-50 border border-teal-200 text-xs text-teal-900 font-medium flex items-start space-x-2';
+                    text.innerHTML = `<i data-lucide="calendar" class="w-4 h-4 text-teal-700 shrink-0 mt-0.5"></i> <div><strong>Duration:</strong> ${total} Day(s) (${isHalfDay ? 'Half-Day' : (diffDays === 1 ? 'Single Day' : diffDays + ' Days')}) &bull; <span class="text-teal-800 font-semibold">No paid leave quota deducted</span></div>`;
+                    if (submitBtn) {
+                        submitBtn.disabled = false;
+                        submitBtn.classList.remove('opacity-50', 'cursor-not-allowed', 'pointer-events-none');
+                    }
+                    if (typeof lucide !== 'undefined') lucide.createIcons();
+                }
+            } else if (banner && text && d2 < d1) {
+                banner.classList.remove('hidden');
+                banner.className = 'p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 font-medium flex items-start space-x-2';
+                text.innerHTML = `<i data-lucide="alert-triangle" class="w-4 h-4 text-rose-600 shrink-0 mt-0.5"></i> <div><strong>Invalid Date Range:</strong> End date cannot be earlier than start date.</div>`;
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.classList.add('opacity-50', 'cursor-not-allowed', 'pointer-events-none');
+                }
+                if (typeof lucide !== 'undefined') lucide.createIcons();
+            }
+        }
+    }
+
+    function toggleWfhHalfDayOptions() {
+        const cb = document.getElementById('wfh_is_half_day_cb');
+        const container = document.getElementById('wfh_half_day_session_container');
+        if (cb && container) {
+            if (cb.checked) {
+                container.classList.remove('hidden');
+                container.classList.add('flex');
+            } else {
+                container.classList.add('hidden');
+                container.classList.remove('flex');
+            }
+            calculateWfhDuration();
+        }
+    }
+
     function openRequestWfhModal() {
         const modal = document.getElementById('request-wfh-modal');
         if (modal) {
             modal.classList.remove('hidden');
             modal.classList.add('flex');
+            const todayIso = new Date().toLocaleDateString('en-CA');
+            const ws = document.getElementById('wfh_start_date');
+            const we = document.getElementById('wfh_end_date');
+            if (ws) ws.min = todayIso;
+            if (we) we.min = todayIso;
+            calculateWfhDuration();
             if (typeof lucide !== 'undefined') {
                 lucide.createIcons();
             }
@@ -2021,6 +2487,12 @@
     // Backward compatibility aliases
     function openAllocateWfhModal() { openBulkAllocationModal('wfh'); }
     function closeAllocateWfhModal() { closeBulkAllocationModal(); }
+
+    function openAllocateWfhModalForEmp(empId, empName, empDept, empCode) {
+        openBulkAllocationModal('wfh');
+        setBulkTargetType('wfh', 'individual');
+        selectWfhEmployee(empId, empName, empDept, empCode);
+    }
 
     function switchBulkTab(tabName) {
         document.querySelectorAll('.bulk-tab-btn').forEach(btn => {
@@ -2483,6 +2955,10 @@
         if (adjustModal && e.target === adjustModal) {
             closeAdjustQuotaModal();
         }
+        const revokeModal = document.getElementById('revoke-modal');
+        if (revokeModal && e.target === revokeModal) {
+            closeRevokeModal();
+        }
     });
 
     // Horizontal Approvals Sub-Tab Switcher
@@ -2657,6 +3133,322 @@
             modal.classList.remove('flex');
         }
     }
+
+    // Retrospective Revocation Modal Handlers
+    function openRevokeModal(actionUrl, empName, requestLabel) {
+        const modal = document.getElementById('revoke-modal');
+        const form = document.getElementById('revoke-form');
+        const empSpan = document.getElementById('revoke-modal-emp');
+        const typeSpan = document.getElementById('revoke-modal-type');
+        if (modal && form) {
+            form.action = actionUrl;
+            if (empSpan) empSpan.textContent = empName || 'Employee';
+            if (typeSpan) typeSpan.textContent = requestLabel || 'Approved Request';
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+    }
+
+    function closeRevokeModal() {
+        const modal = document.getElementById('revoke-modal');
+        if (modal) {
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+    }
+
+    // Team Records Ledger Filters Modal Handlers
+    function openTeamFiltersModal() {
+        const modal = document.getElementById('teamFiltersModal');
+        if (modal) {
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+        }
+    }
+
+    function closeTeamFiltersModal() {
+        const modal = document.getElementById('teamFiltersModal');
+        if (modal) {
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+    }
+
+    function getDefaultTeamYear() {
+        const yrEl = document.getElementById('teamYearFilter');
+        if (!yrEl) return String(new Date().getFullYear());
+        const currentYr = String(new Date().getFullYear());
+        const hasCurrent = Array.from(yrEl.options).some(opt => opt.value === currentYr);
+        return hasCurrent ? currentYr : (yrEl.options[0] ? yrEl.options[0].value : currentYr);
+    }
+
+    function updateTeamFiltersBadge() {
+        const badge = document.getElementById('teamFiltersBadge');
+        if (!badge) return;
+        let count = 0;
+        const monthEl = document.getElementById('teamMonthFilter');
+        const yearEl = document.getElementById('teamYearFilter');
+        const typeEl = document.getElementById('typeFilter');
+        const roleEl = document.getElementById('roleFilter');
+        const deptEl = document.getElementById('departmentFilter');
+        const statusEl = document.getElementById('statusFilter');
+
+        if (monthEl && monthEl.value && monthEl.value !== '0') count++;
+        if (yearEl && yearEl.value && yearEl.value !== getDefaultTeamYear()) count++;
+        if (typeEl && typeEl.value && typeEl.value !== 'all') count++;
+        if (roleEl && roleEl.tagName === 'SELECT' && roleEl.value && roleEl.value !== 'all') count++;
+        if (deptEl && deptEl.tagName === 'SELECT' && deptEl.value && deptEl.value !== '') count++;
+        if (statusEl && statusEl.value && statusEl.value !== 'all') count++;
+
+        if (count > 0) {
+            badge.textContent = String(count);
+            badge.classList.remove('hidden');
+        } else {
+            badge.textContent = '0';
+            badge.classList.add('hidden');
+        }
+    }
+
+    function applyTeamFilters() {
+        updateTeamFiltersBadge();
+        const triggerEl = document.getElementById('teamFilterTrigger');
+        if (triggerEl && typeof htmx !== 'undefined') {
+            htmx.trigger(triggerEl, 'applyFilters');
+        }
+        closeTeamFiltersModal();
+    }
+
+    function resetTeamFilters() {
+        const defaults = [
+            ['teamMonthFilter', '0'],
+            ['teamYearFilter', getDefaultTeamYear()],
+            ['typeFilter', 'all'],
+            ['roleFilter', 'all'],
+            ['departmentFilter', ''],
+            ['statusFilter', 'all']
+        ];
+        defaults.forEach(([id, val]) => {
+            const el = document.getElementById(id);
+            if (el && el.tagName === 'SELECT') {
+                el.value = val;
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        });
+        applyTeamFilters();
+    }
+
+    document.addEventListener('DOMContentLoaded', updateTeamFiltersBadge);
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+            const modal = document.getElementById('teamFiltersModal');
+            if (modal && !modal.classList.contains('hidden')) {
+                closeTeamFiltersModal();
+            }
+            const calModal = document.getElementById('leavesCalendarModal');
+            if (calModal && !calModal.classList.contains('hidden')) {
+                closeLeavesCalendarModal();
+            }
+        }
+    });
+
+    // Interactive User Monthly Calendar Modal (Leaves, WFH, Attendance & Week Offs)
+    let lvCalYear = new Date().getFullYear();
+    let lvCalMonth = new Date().getMonth() + 1;
+    let lvCalEmpId = null;
+    let lvCalSelectedIso = null;
+    let lvCalData = null;
+
+    function openLeavesCalendarModal(empId) {
+        lvCalEmpId = empId || null;
+        const now = new Date();
+        lvCalYear = now.getFullYear();
+        lvCalMonth = now.getMonth() + 1;
+        lvCalSelectedIso = null;
+        const modal = document.getElementById('leavesCalendarModal');
+        if (modal) {
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            if (typeof lucide !== 'undefined') lucide.createIcons();
+            loadLeavesCalendar();
+        }
+    }
+
+    function closeLeavesCalendarModal() {
+        const modal = document.getElementById('leavesCalendarModal');
+        if (modal) {
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+    }
+
+    function changeLeavesCalendarMonth(delta) {
+        lvCalMonth += delta;
+        if (lvCalMonth < 1) { lvCalMonth = 12; lvCalYear--; }
+        if (lvCalMonth > 12) { lvCalMonth = 1; lvCalYear++; }
+        lvCalSelectedIso = null;
+        loadLeavesCalendar();
+    }
+
+    function jumpLeavesCalendarToday() {
+        const now = new Date();
+        lvCalYear = now.getFullYear();
+        lvCalMonth = now.getMonth() + 1;
+        lvCalSelectedIso = null;
+        loadLeavesCalendar();
+    }
+
+    function onLeavesCalMonthYearChange() {
+        const mSel = document.getElementById('leavesCalMonthSelect');
+        const ySel = document.getElementById('leavesCalYearSelect');
+        if (mSel) lvCalMonth = parseInt(mSel.value, 10) || lvCalMonth;
+        if (ySel) lvCalYear = parseInt(ySel.value, 10) || lvCalYear;
+        lvCalSelectedIso = null;
+        loadLeavesCalendar();
+    }
+
+    function selectLeavesCalendarDay(iso) {
+        lvCalSelectedIso = iso;
+        renderLeavesCalendar();
+    }
+
+    async function loadLeavesCalendar() {
+        const grid = document.getElementById('leavesCalGrid');
+        if (grid) grid.style.opacity = '0.45';
+        const params = new URLSearchParams({ year: lvCalYear, month: lvCalMonth });
+        if (lvCalEmpId) params.set('employee_id', lvCalEmpId);
+        try {
+            const res = await fetch('/attendance/calendar-data?' + params.toString(), { cache: 'no-store' });
+            if (!res.ok) throw new Error('Failed to load calendar');
+            lvCalData = await res.json();
+            if (!lvCalSelectedIso) lvCalSelectedIso = lvCalData.today;
+            renderLeavesCalendar();
+        } catch (e) {
+            if (grid) grid.innerHTML = '<div class="col-span-7 py-8 text-center text-xs text-rose-600 font-semibold">Unable to load calendar data.</div>';
+        } finally {
+            if (grid) grid.style.opacity = '1';
+        }
+    }
+
+    function renderLeavesCalendar() {
+        if (!lvCalData) return;
+        document.getElementById('leavesCalTitle').textContent = `${lvCalData.employee_name}'s Leave & Attendance Calendar`;
+        const mSel = document.getElementById('leavesCalMonthSelect');
+        const ySel = document.getElementById('leavesCalYearSelect');
+        if (mSel) mSel.value = String(lvCalData.month);
+        if (ySel) ySel.value = String(lvCalData.year);
+        document.getElementById('leavesCalSumL').textContent = lvCalData.summary.leave || 0;
+        document.getElementById('leavesCalSumW').textContent = lvCalData.summary.wfh || 0;
+        document.getElementById('leavesCalSumPend').textContent = lvCalData.summary.pending || 0;
+        document.getElementById('leavesCalSumRej').textContent = lvCalData.summary.rejected || 0;
+
+        const grid = document.getElementById('leavesCalGrid');
+        const firstDay = new Date(lvCalData.year, lvCalData.month - 1, 1).getDay();
+        const daysInMonth = new Date(lvCalData.year, lvCalData.month, 0).getDate();
+        const weekOffs = lvCalData.week_off_days || [5, 6];
+        let html = '';
+
+        for (let i = 0; i < firstDay; i++) {
+            html += '<div class="h-10 rounded-lg bg-slate-50/50"></div>';
+        }
+        for (let d = 1; d <= daysInMonth; d++) {
+            const iso = `${lvCalData.year}-${String(lvCalData.month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+            const info = lvCalData.days[iso];
+            const jsDay = new Date(lvCalData.year, lvCalData.month - 1, d).getDay();
+            const isWO = weekOffs.includes((jsDay + 6) % 7);
+            const isToday = iso === lvCalData.today;
+            const isSel = iso === lvCalSelectedIso;
+
+            let bg = isWO && !info ? 'bg-teal-50/40 border-slate-200' : 'bg-white border-slate-100';
+            let badge = !info && isWO ? '<span class="text-[10px] font-bold text-teal-800">WO</span>' : '';
+            if (info) {
+                if (info.tag === 'ADJ') {
+                    bg = 'bg-amber-50 border-amber-200';
+                    badge = '<span class="text-[10px] font-extrabold text-amber-700">ADJ</span>';
+                } else if (info.tag === '!') {
+                    bg = 'bg-rose-50 border-rose-200';
+                    badge = '<span class="text-[10px] font-extrabold text-rose-700">!</span>';
+                } else if (info.tag === 'WFH') {
+                    bg = 'bg-sky-50 border-sky-200';
+                    badge = '<span class="text-[10px] font-extrabold text-sky-700">WFH</span>';
+                } else if (info.tag === 'LV') {
+                    bg = 'bg-purple-50 border-purple-200';
+                    badge = '<span class="text-[10px] font-extrabold text-purple-700">LV</span>';
+                } else if (info.tag === 'HOL') {
+                    bg = 'bg-indigo-50 border-indigo-200';
+                    badge = '<span class="text-[10px] font-extrabold text-indigo-700">HOL</span>';
+                } else if (info.tag === 'ABS') {
+                    bg = 'bg-rose-50/70 border-rose-200';
+                    badge = '<span class="text-[10px] font-extrabold text-rose-600">ABS</span>';
+                } else if (info.tag === 'PEND') {
+                    bg = 'bg-yellow-50 border-yellow-300';
+                    badge = '<span class="text-[10px] font-extrabold text-yellow-700">PEND</span>';
+                } else if (info.tag === 'REJ') {
+                    bg = 'bg-rose-50 border-rose-300';
+                    badge = '<span class="text-[10px] font-extrabold text-rose-700">REJ</span>';
+                } else if (info.tag === 'LAP') {
+                    bg = 'bg-slate-100 border-slate-300';
+                    badge = '<span class="text-[10px] font-extrabold text-slate-600">LAP</span>';
+                } else {
+                    bg = 'bg-emerald-50 border-emerald-200';
+                    badge = '<span class="text-[10px] font-extrabold text-emerald-700">P</span>';
+                }
+            }
+            const ring = isSel ? 'ring-2 ring-teal-700' : isToday ? 'ring-2 ring-teal-400' : '';
+            html += `<button type="button" onclick="selectLeavesCalendarDay('${iso}')" class="h-10 rounded-lg border ${bg} ${ring} flex flex-col items-center justify-center hover:brightness-95 transition-all cursor-pointer">
+                <span class="text-[11px] font-bold leading-tight ${isToday ? 'text-teal-700' : 'text-slate-800'}">${d}</span>
+                ${badge}
+            </button>`;
+        }
+        grid.innerHTML = html;
+
+        const insp = document.getElementById('leavesCalInspector');
+        const selInfo = lvCalSelectedIso ? lvCalData.days[lvCalSelectedIso] : null;
+        const capStatus = (s) => s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+        const statusColor = (s) => {
+            if (s === 'approved') return 'text-emerald-700 bg-emerald-50 border-emerald-200';
+            if (s === 'pending') return 'text-yellow-800 bg-yellow-50 border-yellow-300';
+            if (s === 'rejected') return 'text-rose-700 bg-rose-50 border-rose-200';
+            if (s === 'lapsed') return 'text-slate-600 bg-slate-100 border-slate-300';
+            return 'text-slate-700 bg-slate-100 border-slate-200';
+        };
+        if (!lvCalSelectedIso) {
+            insp.innerHTML = '<p class="text-xs text-slate-500">Select a date to inspect leave, WFH, or attendance details.</p>';
+        } else if (!selInfo) {
+            const jsDay = new Date(`${lvCalSelectedIso}T00:00:00`).getDay();
+            const isWO = weekOffs.includes((jsDay + 6) % 7);
+            insp.innerHTML = `<div class="flex items-center justify-between"><span class="text-xs font-bold text-slate-800">${lvCalSelectedIso}</span><span class="px-2 py-0.5 rounded text-[11px] font-bold ${isWO ? 'bg-teal-50 text-teal-800 border border-teal-200' : 'bg-slate-100 text-slate-700 border border-slate-200'}">${isWO ? 'Week Off' : 'Working Day — No Punch'}</span></div>`;
+        } else {
+            const headerRight = selInfo.sessions
+                ? `<span class="text-xs font-bold text-teal-800">${selInfo.total_active} (${selInfo.work_mode.toUpperCase()})</span>`
+                : selInfo.tag === 'HOL'
+                    ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold border text-indigo-700 bg-indigo-50 border-indigo-200">Public Holiday</span>`
+                    : selInfo.tag === 'ABS'
+                        ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold border text-rose-700 bg-rose-50 border-rose-200">Absent</span>`
+                        : `<span class="px-2 py-0.5 rounded text-[11px] font-bold border ${statusColor(selInfo.leave_info?.status || selInfo.wfh_info?.status)}">${selInfo.tag === 'LV' ? 'Approved Leave' : selInfo.tag === 'WFH' ? 'Approved WFH' : selInfo.tag === 'PEND' ? 'Pending Request' : selInfo.tag === 'REJ' ? 'Rejected Request' : 'Lapsed Request'}</span>`;
+            const holHtml = selInfo.holiday_info
+                ? `<p class="text-[11px] font-semibold text-indigo-700">Holiday: ${selInfo.holiday_info.name}</p>`
+                : '';
+            const lvHtml = selInfo.leave_info
+                ? `<p class="text-[11px] font-semibold ${selInfo.leave_info.status === 'rejected' ? 'text-rose-700' : selInfo.leave_info.status === 'pending' ? 'text-yellow-700' : selInfo.leave_info.status === 'lapsed' ? 'text-slate-600' : 'text-purple-700'}">${capStatus(selInfo.leave_info.status)} Leave: ${selInfo.leave_info.type}${selInfo.leave_info.reason ? ' — ' + selInfo.leave_info.reason : ''}</p>`
+                : '';
+            const wfHtml = selInfo.wfh_info
+                ? `<p class="text-[11px] font-semibold ${selInfo.wfh_info.status === 'rejected' ? 'text-rose-700' : selInfo.wfh_info.status === 'pending' ? 'text-yellow-700' : selInfo.wfh_info.status === 'lapsed' ? 'text-slate-600' : 'text-sky-700'}">${capStatus(selInfo.wfh_info.status)} WFH${selInfo.wfh_info.reason ? ': ' + selInfo.wfh_info.reason : ''}</p>`
+                : '';
+            insp.innerHTML = `<div class="space-y-1">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-slate-900">${lvCalSelectedIso}</span>
+                    ${headerRight}
+                </div>
+                ${selInfo.sessions ? `<p class="text-xs text-slate-600 font-mono">${selInfo.sessions}</p>` : ''}
+                ${holHtml}
+                ${lvHtml}
+                ${wfHtml}
+                ${selInfo.override_reason ? `<p class="text-[11px] text-amber-700 font-medium">Override: ${selInfo.override_reason}</p>` : ''}
+            </div>`;
+        }
+    }
 </script>
 
 <!-- ========================================================================= -->
@@ -2702,6 +3494,224 @@
                 </button>
             </div>
         </form>
+    </div>
+</div>
+
+<!-- ========================================================================= -->
+<!-- MODAL: Retrospective Revocation Confirmation (Admins / HR) -->
+<!-- ========================================================================= -->
+<div id="revoke-modal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs hidden items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl p-6 space-y-4 animate-fadeIn">
+        <div class="flex items-center space-x-3 text-rose-600">
+            <div class="w-10 h-10 rounded-xl bg-rose-50 flex items-center justify-center border border-rose-200 shrink-0">
+                <i data-lucide="alert-triangle" class="w-5 h-5 text-rose-600"></i>
+            </div>
+            <div>
+                <h3 class="text-base font-bold text-slate-900 font-heading">Revoke Approved Record</h3>
+                <p class="text-xs text-slate-500">Administrative Retrospective Action</p>
+            </div>
+        </div>
+        
+        <p class="text-xs text-slate-600 leading-relaxed">
+            Are you sure you want to revoke this approved record for <strong id="revoke-modal-emp" class="text-slate-900 font-bold"></strong>?
+        </p>
+
+        <div class="p-3 bg-amber-50 rounded-xl border border-amber-200 text-amber-900 text-xs">
+            <div class="font-bold flex items-center space-x-1.5 mb-1">
+                <i data-lucide="shield-alert" class="w-3.5 h-3.5 text-amber-700"></i>
+                <span id="revoke-modal-type">Approved Request</span>
+            </div>
+            <p class="text-[11px] text-amber-800 leading-normal">
+                This action cancels the approved request and reverts quota days. If the request was for a prior period, cancellation will be blocked if payroll for that month has already been finalized.
+            </p>
+        </div>
+
+        <form id="revoke-form" method="POST" action="">
+            <div class="flex items-center justify-end space-x-2 pt-2">
+                <button type="button" onclick="closeRevokeModal()" class="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer">
+                    Keep Approved
+                </button>
+                <button type="submit" class="px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 shadow-sm transition-all cursor-pointer flex items-center space-x-1.5 active:scale-95">
+                    <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                    <span>Confirm Revocation</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
+{% if is_approver %}
+<!-- ========================================================================= -->
+<!-- MODAL: Team Records Ledger Filters -->
+<!-- ========================================================================= -->
+<div id="teamFiltersModal" onclick="if(event.target === this) closeTeamFiltersModal()" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs hidden items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-visible animate-fadeIn">
+        <div class="px-5 sm:px-6 py-4 bg-teal-50/70 border-b border-teal-100 rounded-t-2xl flex items-center justify-between">
+            <div class="flex items-center space-x-2.5">
+                <div class="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
+                    <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+                </div>
+                <div>
+                    <h3 class="text-sm sm:text-base font-bold text-slate-900 font-heading">Team Ledger Filters</h3>
+                    <p class="text-[11px] text-slate-500">Filter by period, request type, role, department, or status.</p>
+                </div>
+            </div>
+            <button type="button" onclick="closeTeamFiltersModal()" class="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-teal-100/60 transition-colors cursor-pointer">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+
+        <div class="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <!-- Month -->
+            <div>
+                <label for="teamMonthFilter" class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Month</label>
+                <select id="teamMonthFilter" name="month" data-custom-select="true" class="custom-select w-full text-xs">
+                    <option value="0" {% if not selected_month %}selected{% endif %}>All Months</option>
+                    {% for m_idx, m_name in [(1,'Jan'),(2,'Feb'),(3,'Mar'),(4,'Apr'),(5,'May'),(6,'Jun'),(7,'Jul'),(8,'Aug'),(9,'Sep'),(10,'Oct'),(11,'Nov'),(12,'Dec')] %}
+                    <option value="{{ m_idx }}" {% if selected_month == m_idx %}selected{% endif %}>{{ m_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Year -->
+            <div>
+                <label for="teamYearFilter" class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Year</label>
+                <select id="teamYearFilter" name="year" data-custom-select="true" class="custom-select w-full text-xs">
+                    {% for yr in available_years %}
+                    <option value="{{ yr }}" {% if selected_year == yr %}selected{% endif %}>{{ yr }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Type -->
+            <div>
+                <label for="typeFilter" class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Type</label>
+                <select id="typeFilter" name="type_filter" data-custom-select="true" class="custom-select w-full text-xs">
+                    <option value="all" {% if selected_type == 'all' %}selected{% endif %}>All Types</option>
+                    <option value="leave" {% if selected_type == 'leave' %}selected{% endif %}>Leaves</option>
+                    <option value="wfh" {% if selected_type == 'wfh' %}selected{% endif %}>WFH</option>
+                </select>
+            </div>
+
+            <!-- Records / Status -->
+            <div>
+                <label for="statusFilter" class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Records</label>
+                <select id="statusFilter" name="status_filter" data-custom-select="true" class="custom-select w-full text-xs">
+                    <option value="all">All Records</option>
+                    <option value="approved" {% if status_filter == 'approved' %}selected{% endif %}>Approved</option>
+                    <option value="pending" {% if status_filter == 'pending' %}selected{% endif %}>Pending</option>
+                    <option value="rejected" {% if status_filter == 'rejected' %}selected{% endif %}>Rejected</option>
+                    <option value="lapsed" {% if status_filter == 'lapsed' %}selected{% endif %}>Lapsed</option>
+                    <option value="cancelled" {% if status_filter == 'cancelled' %}selected{% endif %}>Cancelled</option>
+                </select>
+            </div>
+
+            <!-- Role (Higher roles) -->
+            {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
+            <div>
+                <label for="roleFilter" class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Role</label>
+                <select id="roleFilter" name="role" data-custom-select="true" class="custom-select w-full text-xs">
+                    <option value="all" {% if selected_role == 'all' %}selected{% endif %}>All Roles</option>
+                    <option value="manager" {% if selected_role == 'manager' %}selected{% endif %}>Managers</option>
+                    <option value="hr" {% if selected_role == 'hr' %}selected{% endif %}>HR Staff</option>
+                    <option value="employee" {% if selected_role == 'employee' %}selected{% endif %}>Employees</option>
+                    <option value="intern" {% if selected_role == 'intern' %}selected{% endif %}>Interns</option>
+                </select>
+            </div>
+            {% else %}
+            <input type="hidden" id="roleFilter" name="role" value="{{ selected_role or 'all' }}">
+            {% endif %}
+
+            <!-- Department (Admin/HR) -->
+            {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
+            <div>
+                <label for="departmentFilter" class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Department</label>
+                <select id="departmentFilter" name="department_id" data-custom-select="true" class="custom-select w-full text-xs">
+                    <option value="">All Departments</option>
+                    {% for d in all_departments %}
+                    <option value="{{ d.id }}" {% if selected_dept_id == d.id %}selected{% endif %}>{{ d.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% else %}
+            <input type="hidden" id="departmentFilter" name="department_id" value="{{ selected_dept_id or '' }}">
+            {% endif %}
+        </div>
+
+        <div class="px-5 sm:px-6 py-4 bg-slate-50/80 border-t border-slate-100 rounded-b-2xl flex items-center justify-between gap-3">
+            <button type="button" onclick="resetTeamFilters()" class="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-rose-700 hover:bg-rose-50 border border-slate-200 transition-colors cursor-pointer">
+                Reset All
+            </button>
+            <div class="flex items-center space-x-2">
+                <button type="button" onclick="closeTeamFiltersModal()" class="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer">
+                    Cancel
+                </button>
+                <button type="button" onclick="applyTeamFilters()" class="px-5 py-2 rounded-xl text-xs font-bold text-white bg-[#008080] hover:bg-[#006666] shadow-sm transition-all active:scale-95 cursor-pointer flex items-center space-x-1.5">
+                    <i data-lucide="check" class="w-4 h-4"></i>
+                    <span>Apply Filters</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<!-- Interactive Monthly User Calendar Modal -->
+<div id="leavesCalendarModal" onclick="if(event.target === this) closeLeavesCalendarModal()" class="hidden fixed inset-0 z-50 items-center justify-center p-3 bg-slate-900/50 backdrop-blur-xs">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden animate-fadeIn">
+        <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+            <div>
+                <h3 id="leavesCalTitle" class="text-sm font-bold text-slate-900">Employee Calendar</h3>
+                <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold mt-1.5">
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#ecfdf5;color:#047857;border-color:#a7f3d0;">P: Present</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#e0f2fe;color:#0369a1;border-color:#7dd3fc;">WFH: Remote</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#f3e8ff;color:#7e22ce;border-color:#d8b4fe;">LV: Leave</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#eef2ff;color:#4338ca;border-color:#c7d2fe;">HOL: Holiday</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#f0fdfa;color:#115e59;border-color:#99f6e4;">WO: Week Off</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#fff1f2;color:#e11d48;border-color:#fecdd3;">ABS: Absent</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#fefce8;color:#a16207;border-color:#fde047;">PEND: Pending</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#fff1f2;color:#be123c;border-color:#fda4af;">REJ: Rejected</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#f1f5f9;color:#475569;border-color:#cbd5e1;">LAP: Lapsed</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#fff1f2;color:#be123c;border-color:#fecdd3;">!: Missed</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#fffbeb;color:#b45309;border-color:#fde68a;">ADJ: Adjusted</span>
+                </div>
+            </div>
+            <div class="flex items-center space-x-2">
+                <button type="button" onclick="jumpLeavesCalendarToday()" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 cursor-pointer">Today</button>
+                <button type="button" onclick="closeLeavesCalendarModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+        </div>
+        <div class="p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+                <button type="button" onclick="changeLeavesCalendarMonth(-1)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">&lt;</button>
+                <div class="flex items-center gap-2">
+                    <select id="leavesCalMonthSelect" onchange="onLeavesCalMonthYearChange()" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:border-teal-600">
+                        {% for m_idx, m_name in [(1,'January'),(2,'February'),(3,'March'),(4,'April'),(5,'May'),(6,'June'),(7,'July'),(8,'August'),(9,'September'),(10,'October'),(11,'November'),(12,'December')] %}
+                        <option value="{{ m_idx }}">{{ m_name }}</option>
+                        {% endfor %}
+                    </select>
+                    <select id="leavesCalYearSelect" onchange="onLeavesCalMonthYearChange()" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:border-teal-600">
+                        {% for yr in available_years %}
+                        <option value="{{ yr }}">{{ yr }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <button type="button" onclick="changeLeavesCalendarMonth(1)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">&gt;</button>
+            </div>
+            <div class="grid grid-cols-4 gap-2 text-center">
+                <div class="rounded-xl bg-purple-50 border border-purple-200 py-1.5"><span class="text-[10px] font-bold text-purple-700 uppercase block">Leave</span><span id="leavesCalSumL" class="text-sm font-extrabold text-purple-900">0</span></div>
+                <div class="rounded-xl bg-sky-50 border border-sky-200 py-1.5"><span class="text-[10px] font-bold text-sky-700 uppercase block">WFH</span><span id="leavesCalSumW" class="text-sm font-extrabold text-sky-900">0</span></div>
+                <div class="rounded-xl bg-yellow-50 border border-yellow-200 py-1.5"><span class="text-[10px] font-bold text-yellow-700 uppercase block">Pending</span><span id="leavesCalSumPend" class="text-sm font-extrabold text-yellow-900">0</span></div>
+                <div class="rounded-xl bg-rose-50 border border-rose-200 py-1.5"><span class="text-[10px] font-bold text-rose-700 uppercase block">Rejected</span><span id="leavesCalSumRej" class="text-sm font-extrabold text-rose-900">0</span></div>
+            </div>
+            <div class="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-slate-500">
+                <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+            </div>
+            <div id="leavesCalGrid" class="grid grid-cols-7 gap-1.5 transition-opacity duration-150"></div>
+            <div id="leavesCalInspector" class="rounded-xl bg-slate-50 border border-slate-200 p-3"></div>
+        </div>
     </div>
 </div>
 {% endblock %}

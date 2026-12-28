@@ -1,23 +1,27 @@
 import datetime
 import re
 from collections import defaultdict
-from typing import Optional, List, Union
+from typing import Any, Optional, List, Union
 from fastapi import APIRouter, Depends, Request, Form, HTTPException, BackgroundTasks
 from fastapi.responses import HTMLResponse, RedirectResponse
 from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import extract, or_, and_, cast, String
+from sqlalchemy import extract, or_, and_, cast, String, func
 from app.utils.pagination import paginate_query, paginate_list
 
 from app.database import get_db
 from app.models.employee import Employee
 from app.models.department import Department
 from app.models.leave import LeaveType, LeaveBalance, LeaveApplication, WfhRequest
+from app.models.attendance import Attendance
+from app.models.payroll import Payslip
 from app.models.company import Company
 from app.models.audit import AuditLog
 from app.dependencies import require_auth, RoleChecker
+from app.utils.permissions import can_access_subordinate
 from app.utils.timezone import get_ist_today, get_ist_now
 from app.utils.security import get_safe_redirect, append_query_param
 from app.services.email_service import send_leave_status_email, send_wfh_status_email
+from app.services.notification_service import notify_leave_applied, notify_leave_status
 from app.templates_config import templates
 from app.utils.flash import flash_redirect
 from app.services.excel_exporter import export_leaves_excel, export_leave_balances_excel
@@ -27,6 +31,46 @@ router = APIRouter(prefix="/leaves")
 allow_hr_admin = RoleChecker(["super_admin", "admin", "hr", "hr_admin", "manager"])
 allow_admin_only = RoleChecker(["super_admin", "admin", "hr", "hr_admin"])
 allow_super_admin_only = RoleChecker(["super_admin"])
+
+
+def get_leave_work_conflicts(db: Session, leave_items: list) -> dict:
+    """Return {leave_id: [overlapping_attendance_dates]} for approved leave items that have Attendance punches."""
+    approved = []
+    for item in leave_items:
+        if isinstance(item, dict):
+            if item.get("kind") == "leave" and item.get("status") == "approved" and item.get("employee"):
+                approved.append((item["id"], item["employee"].id, item["start_date"], item["end_date"]))
+        else:
+            if getattr(item, "status", None) == "approved":
+                approved.append((item.id, item.employee_id, item.start_date, item.end_date))
+    if not approved:
+        return {}
+
+    emp_ids = list({eid for _, eid, _, _ in approved})
+    min_start = min(s for _, _, s, _ in approved)
+    max_end = max(e for _, _, _, e in approved)
+
+    att_rows = (
+        db.query(Attendance.employee_id, Attendance.date)
+        .filter(
+            Attendance.employee_id.in_(emp_ids),
+            Attendance.date >= min_start,
+            Attendance.date <= max_end,
+            Attendance.check_in.isnot(None),
+        )
+        .distinct()
+        .all()
+    )
+    att_by_emp = defaultdict(set)
+    for eid, d in att_rows:
+        att_by_emp[eid].add(d)
+
+    conflicts = {}
+    for lid, eid, s_date, e_date in approved:
+        overlap = sorted(d for d in att_by_emp.get(eid, set()) if s_date <= d <= e_date)
+        if overlap:
+            conflicts[lid] = overlap
+    return conflicts
 
 
 
@@ -71,47 +115,14 @@ def can_user_approve_request(current_user: Employee, target_employee: Employee) 
     Tier 5: Employee
     Tier 6: Intern
     """
+    from app.utils.permissions import can_access_subordinate
+
     if not current_user or not target_employee:
         return False
     if current_user.id == target_employee.id:
         return False  # Zero circular self-approvals
 
-    c_role = current_user.role
-    t_role = target_employee.role
-
-    # Super Admin has supreme master approval authority over all accounts
-    if c_role == "super_admin" or getattr(current_user, "is_super_admin", False):
-        return True
-
-    # Super Admin requests can never be approved by anyone else
-    if t_role == "super_admin":
-        return False
-
-    # Admin can approve HR Admin, HR, Managers, Employees, Interns (cannot approve other Admins)
-    if c_role == "admin":
-        return t_role in ["hr_admin", "hr", "manager", "employee", "intern"]
-
-    # HR Admin can approve HR, Managers, Employees, Interns (cannot approve other HR Admins or Admins)
-    if c_role == "hr_admin":
-        if t_role not in ["hr", "manager", "employee", "intern"]:
-            return False
-        if getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
-            return target_employee.zone_id == current_user.zone_id
-        return True
-
-    # HR can approve Managers, Employees, Interns (cannot approve Admins, HR Admins, or peer HRs)
-    if c_role == "hr":
-        if t_role not in ["manager", "employee", "intern"]:
-            return False
-        if getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
-            return target_employee.zone_id == current_user.zone_id
-        return True
-
-    # Manager can approve departmental Employees and Interns
-    if c_role == "manager":
-        if t_role in ["employee", "intern"]:
-            return bool(current_user.department_id and current_user.department_id == target_employee.department_id)
-        return False
+    return can_access_subordinate(current_user, target_employee)
 
     return False
 
@@ -138,7 +149,7 @@ def auto_lapse_pending_requests(db: Session) -> dict:
     lapsed_leave_count = 0
     for app in past_pending_leaves:
         app.status = "lapsed"
-        app.rejection_reason = "System: Scheduled start date has passed without approval (Lapsed)"
+        app.rejection_reason = "Scheduled start date has passed without approval (Lapsed)"
         app.reviewed_at = now_ist
         lapsed_leave_count += 1
 
@@ -374,6 +385,314 @@ def calculate_leave_days(start_date: datetime.date, end_date: datetime.date, is_
     return float((end_date - start_date).days + 1)
 
 
+def _get_company_week_off_weekdays(db: Session) -> set[int]:
+    from app.models.company import Company
+
+    comp = db.query(Company).first()
+    raw = (getattr(comp, "week_off_days", None) or "5,6").strip()
+    days: set[int] = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if part.isdigit():
+            val = int(part)
+            if 0 <= val <= 6:
+                days.add(val)
+    return days or {5, 6}
+
+
+def _get_employee_holiday_dates(
+    db: Session,
+    employee: Optional[Employee],
+    start_date: datetime.date,
+    end_date: datetime.date,
+) -> set[datetime.date]:
+    from app.models.company import CompanyHoliday
+
+    q = db.query(CompanyHoliday.date).filter(
+        CompanyHoliday.date >= start_date,
+        CompanyHoliday.date <= end_date,
+        CompanyHoliday.is_optional.is_(False),
+    )
+    emp_zone_id = getattr(employee, "zone_id", None)
+    if emp_zone_id is not None:
+        q = q.filter(or_(CompanyHoliday.zone_id.is_(None), CompanyHoliday.zone_id == emp_zone_id))
+    else:
+        q = q.filter(CompanyHoliday.zone_id.is_(None))
+    return {row[0] for row in q.all()}
+
+
+def calculate_working_leave_days(
+    db: Session,
+    employee: Optional[Employee],
+    start_date: datetime.date,
+    end_date: datetime.date,
+    is_half_day: bool = False,
+) -> dict:
+    """Calculate working leave days excluding company week-offs and zone-scoped holidays."""
+    week_offs = _get_company_week_off_weekdays(db)
+    holidays = _get_employee_holiday_dates(db, employee, start_date, end_date)
+    calendar_days = max(1, (end_date - start_date).days + 1)
+
+    if is_half_day:
+        if start_date.weekday() in week_offs:
+            return {"working_days": 0.0, "calendar_days": 1, "week_off_count": 1, "holiday_count": 0}
+        if start_date in holidays:
+            return {"working_days": 0.0, "calendar_days": 1, "week_off_count": 0, "holiday_count": 1}
+        return {"working_days": 0.5, "calendar_days": 1, "week_off_count": 0, "holiday_count": 0}
+
+    working_days = 0
+    week_off_count = 0
+    holiday_count = 0
+    cur = start_date
+    while cur <= end_date:
+        if cur.weekday() in week_offs:
+            week_off_count += 1
+        elif cur in holidays:
+            holiday_count += 1
+        else:
+            working_days += 1
+        cur += datetime.timedelta(days=1)
+
+    return {
+        "working_days": float(working_days),
+        "calendar_days": calendar_days,
+        "week_off_count": week_off_count,
+        "holiday_count": holiday_count,
+    }
+
+
+def reconcile_leaves_for_new_holiday(
+    db: Session,
+    holiday: Any,
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> int:
+    """
+    When a non-optional CompanyHoliday is declared, recalculate any overlapping pending/approved leaves.
+    If approved leaves had days deducted for that holiday, refund them back to LeaveBalance and notify.
+    """
+    from app.models.audit import AuditLog
+    from app.services.notification_service import notify_user
+
+    if getattr(holiday, "is_optional", False):
+        return 0
+
+    overlapping = (
+        db.query(LeaveApplication)
+        .filter(
+            LeaveApplication.status.in_(["pending", "approved"]),
+            LeaveApplication.start_date <= holiday.date,
+            LeaveApplication.end_date >= holiday.date,
+        )
+        .all()
+    )
+
+    adjusted_count = 0
+    for leave in overlapping:
+        emp = leave.employee
+        if not emp:
+            continue
+        if holiday.zone_id is not None and emp.zone_id != holiday.zone_id:
+            continue
+
+        old_days = float(leave.total_days or 0.0)
+        calc = calculate_working_leave_days(
+            db,
+            emp,
+            leave.start_date,
+            leave.end_date,
+            bool(leave.is_half_day and leave.start_date == leave.end_date),
+        )
+        new_days = calc["working_days"]
+        if new_days >= old_days:
+            continue
+
+        refund = round(old_days - new_days, 2)
+        was_approved = leave.status == "approved"
+        leave.total_days = new_days
+        if new_days <= 0:
+            leave.status = "cancelled"
+
+        if was_approved and refund > 0:
+            bal = (
+                db.query(LeaveBalance)
+                .filter(
+                    LeaveBalance.employee_id == emp.id,
+                    LeaveBalance.leave_type_id == leave.leave_type_id,
+                    LeaveBalance.year == leave.start_date.year,
+                )
+                .first()
+            )
+            if bal:
+                if leave.leave_type and leave.leave_type.is_paid:
+                    bal.used_days = max(0.0, round((bal.used_days or 0.0) - refund, 2))
+                else:
+                    bal.unpaid_days = max(0.0, round((bal.unpaid_days or 0.0) - refund, 2))
+
+            db.add(
+                AuditLog(
+                    actor_email="system@hrms",
+                    action="LEAVE_HOLIDAY_REFUND",
+                    entity="LeaveApplication",
+                    entity_id=leave.id,
+                    old_value=f"{old_days} days",
+                    new_value=f"{new_days} days (refunded {refund} due to holiday '{holiday.name}' on {holiday.date})",
+                )
+            )
+            notify_user(
+                db=db,
+                user_id=emp.id,
+                title="Leave Balance Refunded (Company Holiday)",
+                message=(
+                    f"{refund} day(s) of your approved leave ({leave.start_date} to {leave.end_date}) "
+                    f"were added back because {holiday.name} ({holiday.date}) was declared a company holiday."
+                ),
+                category="leave",
+                target_url="/leaves",
+                mobile_route="/(app)/leaves",
+                background_tasks=background_tasks,
+            )
+
+        adjusted_count += 1
+
+    if adjusted_count > 0:
+        db.commit()
+    return adjusted_count
+
+
+@router.get("/preview-days")
+async def preview_leave_days_web(
+    start_date: str,
+    end_date: str,
+    is_half_day: bool = False,
+    employee_id: Optional[int] = None,
+    db: Session = Depends(get_db),
+    current_user: Employee = Depends(require_auth),
+):
+    try:
+        s_date = datetime.datetime.strptime(start_date.strip(), "%Y-%m-%d").date()
+        e_date = datetime.datetime.strptime(end_date.strip(), "%Y-%m-%d").date()
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid date format.")
+    if s_date > e_date:
+        raise HTTPException(status_code=400, detail="Start date cannot be after end date.")
+    target_emp = current_user
+    if employee_id:
+        found = db.query(Employee).filter(Employee.id == employee_id).first()
+        if found:
+            target_emp = found
+    return calculate_working_leave_days(
+        db, target_emp, s_date, e_date, is_half_day if s_date == e_date else False
+    )
+
+
+def _is_opposite_half_day(
+    existing_is_half: bool,
+    existing_session: Optional[str],
+    existing_start: datetime.date,
+    existing_end: datetime.date,
+    new_is_half: bool,
+    new_session: Optional[str],
+    new_start: datetime.date,
+    new_end: datetime.date,
+) -> bool:
+    """Allow two half-day requests on the same single day if they cover opposite sessions."""
+    return (
+        bool(existing_is_half)
+        and bool(new_is_half)
+        and existing_start == existing_end == new_start == new_end
+        and bool(existing_session)
+        and bool(new_session)
+        and existing_session != new_session
+    )
+
+
+def check_request_date_conflicts(
+    db: Session,
+    employee_id: int,
+    start_date: datetime.date,
+    end_date: datetime.date,
+    is_half_day: bool = False,
+    half_day_session: Optional[str] = None,
+    request_kind: str = "leave",
+) -> Optional[str]:
+    """
+    Validate that the requested date range does not overlap an existing pending/approved
+    LeaveApplication or WfhRequest for the employee (allowing opposite half-day sessions).
+    Returns a human-readable conflict error message if blocked, or None if clear.
+    """
+    leave_overlaps = (
+        db.query(LeaveApplication)
+        .options(joinedload(LeaveApplication.leave_type))
+        .filter(
+            LeaveApplication.employee_id == employee_id,
+            LeaveApplication.status.in_(["pending", "approved"]),
+            LeaveApplication.start_date <= end_date,
+            LeaveApplication.end_date >= start_date,
+        )
+        .all()
+    )
+    for app in leave_overlaps:
+        if _is_opposite_half_day(
+            app.is_half_day,
+            app.half_day_session,
+            app.start_date,
+            app.end_date,
+            is_half_day,
+            half_day_session,
+            start_date,
+            end_date,
+        ):
+            continue
+        type_label = app.leave_type.name if app.leave_type else "Leave"
+        date_label = (
+            str(app.start_date)
+            if app.start_date == app.end_date
+            else f"{app.start_date} to {app.end_date}"
+        )
+        if request_kind == "wfh":
+            return (
+                f"You already have a {app.status} {type_label} application ({date_label}). "
+                "Cannot request WFH on the same date."
+            )
+        return f"An overlapping {app.status} {type_label} application ({date_label}) already exists."
+
+    wfh_overlaps = (
+        db.query(WfhRequest)
+        .filter(
+            WfhRequest.employee_id == employee_id,
+            WfhRequest.status.in_(["pending", "approved"]),
+            WfhRequest.start_date <= end_date,
+            WfhRequest.end_date >= start_date,
+        )
+        .all()
+    )
+    for wfh in wfh_overlaps:
+        if _is_opposite_half_day(
+            wfh.is_half_day,
+            wfh.half_day_session,
+            wfh.start_date,
+            wfh.end_date,
+            is_half_day,
+            half_day_session,
+            start_date,
+            end_date,
+        ):
+            continue
+        date_label = (
+            str(wfh.start_date)
+            if wfh.start_date == wfh.end_date
+            else f"{wfh.start_date} to {wfh.end_date}"
+        )
+        if request_kind == "leave":
+            return (
+                f"You already have a {wfh.status} WFH request ({date_label}). "
+                "Cannot apply for Leave on the same date."
+            )
+        return f"An overlapping {wfh.status} WFH request ({date_label}) already exists."
+
+    return None
+
+
 def bulk_get_team_leave_profiles(db: Session, team_members: List[Employee], current_year: int) -> List[dict]:
     """
     Optimized bulk fetcher for team member leave quotas and balances.
@@ -398,10 +717,46 @@ def bulk_get_team_leave_profiles(db: Session, team_members: List[Employee], curr
         if b.leave_type and b.leave_type.is_active:
             bals_by_emp[b.employee_id].append(b)
 
+    # Bulk aggregate WFH utilization stats for current_year in a single fast query
+    wfh_records = (
+        db.query(
+            WfhRequest.employee_id,
+            WfhRequest.status,
+            extract("month", WfhRequest.start_date).label("start_month"),
+            func.sum(WfhRequest.total_days).label("sum_days")
+        )
+        .filter(
+            WfhRequest.employee_id.in_(emp_ids),
+            extract("year", WfhRequest.start_date) == current_year,
+            WfhRequest.status.in_(["approved", "pending"])
+        )
+        .group_by(
+            WfhRequest.employee_id,
+            WfhRequest.status,
+            extract("month", WfhRequest.start_date)
+        )
+        .all()
+    )
+
+    wfh_by_emp = defaultdict(lambda: {"used_year": 0.0, "used_month": 0.0, "pending": 0.0})
+    curr_month = get_ist_today().month
+    for r in wfh_records:
+        e_id = r.employee_id
+        st = r.status
+        m_int = int(r.start_month) if r.start_month else 0
+        d_val = float(r.sum_days or 0.0)
+        if st == "approved":
+            wfh_by_emp[e_id]["used_year"] += d_val
+            if m_int == curr_month:
+                wfh_by_emp[e_id]["used_month"] += d_val
+        elif st == "pending":
+            wfh_by_emp[e_id]["pending"] += d_val
+
     profiles = []
     missing_emp_ids = []
     for member in team_members:
         m_bals = bals_by_emp.get(member.id, [])
+        w_stats = wfh_by_emp[member.id]
         if not m_bals:
             missing_emp_ids.append(member.id)
         else:
@@ -412,6 +767,9 @@ def bulk_get_team_leave_profiles(db: Session, team_members: List[Employee], curr
                 "total_used": sum(b.used_days for b in m_bals),
                 "total_pending": sum(b.pending_days for b in m_bals),
                 "total_remaining": sum(b.remaining_days for b in m_bals),
+                "wfh_used_year": round(w_stats["used_year"], 1),
+                "wfh_used_month": round(w_stats["used_month"], 1),
+                "wfh_pending": round(w_stats["pending"], 1),
             })
 
     # Only run full initialization for members that do not have balance rows at all
@@ -419,6 +777,7 @@ def bulk_get_team_leave_profiles(db: Session, team_members: List[Employee], curr
         member = next((m for m in team_members if m.id == emp_id), None)
         if member:
             m_bals = ensure_employee_leave_balances(db, member.id, current_year)
+            w_stats = wfh_by_emp[member.id]
             profiles.append({
                 "employee": member,
                 "balances": m_bals,
@@ -426,6 +785,9 @@ def bulk_get_team_leave_profiles(db: Session, team_members: List[Employee], curr
                 "total_used": sum(b.used_days for b in m_bals),
                 "total_pending": sum(b.pending_days for b in m_bals),
                 "total_remaining": sum(b.remaining_days for b in m_bals),
+                "wfh_used_year": round(w_stats["used_year"], 1),
+                "wfh_used_month": round(w_stats["used_month"], 1),
+                "wfh_pending": round(w_stats["pending"], 1),
             })
 
     return profiles
@@ -435,18 +797,60 @@ def bulk_get_team_leave_profiles(db: Session, team_members: List[Employee], curr
 @router.get("/", response_class=HTMLResponse)
 async def leaves_dashboard(
     request: Request,
+    scope: Optional[str] = None,
     tab: Optional[str] = None,
     page: Optional[int] = 1,
     page_size: Optional[int] = 15,
     status_filter: Optional[str] = None,
-    q: Optional[str] = None,
+    role: Optional[str] = None,
+    department_id: Optional[str] = None,
+    type_filter: Optional[str] = None,
+    month: Optional[int] = None,
     year: Optional[int] = None,
+    date: Optional[str] = None,
+    q: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: Employee = Depends(require_auth),
 ):
-    current_year = year or get_ist_today().year
+    current_year = year if (year and year > 0) else get_ist_today().year
+    is_higher_role = current_user.role in ["super_admin", "admin", "hr", "hr_admin", "manager"]
+    department_id = int(department_id) if (department_id and str(department_id).strip().isdigit()) else None
+    filter_date_obj = None
+    if date and date.strip():
+        try:
+            filter_date_obj = datetime.date.fromisoformat(date.strip())
+        except ValueError:
+            filter_date_obj = None
+
+    def _apply_period_filter(qry, model):
+        if filter_date_obj:
+            return qry.filter(
+                model.start_date <= filter_date_obj,
+                model.end_date >= filter_date_obj,
+            )
+        if month and 1 <= month <= 12:
+            import calendar as _cal
+            sel_yr = year if (year and year > 0) else current_year
+            _, last_day = _cal.monthrange(sel_yr, month)
+            return qry.filter(
+                model.start_date <= datetime.date(sel_yr, month, last_day),
+                model.end_date >= datetime.date(sel_yr, month, 1),
+            )
+        if year and year > 0:
+            return qry.filter(extract("year", model.start_date) == year)
+        return qry
+    if not is_higher_role:
+        selected_scope = "my"
+    elif current_user.role in ["super_admin", "admin"]:
+        selected_scope = "team"
+    else:
+        selected_scope = "my" if scope == "my" else "team"
+
     if not tab:
-        tab = "approvals" if current_user.role == "super_admin" else "my_leaves"
+        if selected_scope == "team":
+            tab = "approvals"
+        else:
+            tab = "my_leaves"
     
     # 0. Auto-lapse any pending leave/wfh requests whose start_date < today
     auto_lapse_pending_requests(db)
@@ -480,6 +884,7 @@ async def leaves_dashboard(
             )
         if status_filter and status_filter.strip() and status_filter.strip().lower() != "all":
             my_leaves_query = my_leaves_query.filter(LeaveApplication.status == status_filter.strip().lower())
+        my_leaves_query = _apply_period_filter(my_leaves_query, LeaveApplication)
 
     my_leaves_query = my_leaves_query.order_by(LeaveApplication.created_at.desc())
     my_leaves_page = paginate_query(my_leaves_query, page=page if tab == "my_leaves" else 1, page_size=page_size)
@@ -508,6 +913,7 @@ async def leaves_dashboard(
             )
         if status_filter and status_filter.strip() and status_filter.strip().lower() != "all":
             my_wfh_query = my_wfh_query.filter(WfhRequest.status == status_filter.strip().lower())
+        my_wfh_query = _apply_period_filter(my_wfh_query, WfhRequest)
 
     my_wfh_query = my_wfh_query.order_by(WfhRequest.created_at.desc())
     my_wfh_page = paginate_query(my_wfh_query, page=page if tab == "my_wfh" else 1, page_size=page_size)
@@ -571,75 +977,34 @@ async def leaves_dashboard(
                 .order_by(WfhRequest.created_at.asc())
                 .all()
             )
-        elif current_user.role in ["hr", "hr_admin"]:
-            # HR sees pending requests from subordinates (HR Admin also sees HR; scoped by zone if zone_only)
-            hr_zone_restricted = (
-                getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only"
-                and current_user.zone_id is not None
+        elif current_user.role in ["hr", "hr_admin", "manager"]:
+            from app.utils.permissions import apply_subordinate_scope_filter
+
+            tm_query = apply_subordinate_scope_filter(
+                db.query(Employee).filter(Employee.is_active == True, Employee.id != current_user.id),
+                current_user,
+                Employee,
             )
-            excluded_roles = ["super_admin", "admin", "hr_admin"] if current_user.role == "hr_admin" else ["super_admin", "admin", "hr", "hr_admin"]
-            tm_query = db.query(Employee).filter(
-                Employee.is_active == True,
-                Employee.role.notin_(excluded_roles)
-            )
-            if hr_zone_restricted:
-                tm_query = tm_query.filter(Employee.zone_id == current_user.zone_id)
             team_members = tm_query.all()
-
-            pl_query = (
-                db.query(LeaveApplication)
-                .join(Employee, LeaveApplication.employee_id == Employee.id)
-                .filter(
-                    LeaveApplication.status == "pending",
-                    Employee.role.notin_(excluded_roles)
-                )
-            )
-            if hr_zone_restricted:
-                pl_query = pl_query.filter(Employee.zone_id == current_user.zone_id)
-            pending_leaves = pl_query.order_by(LeaveApplication.created_at.asc()).all()
-
-            pw_query = (
-                db.query(WfhRequest)
-                .join(Employee, WfhRequest.employee_id == Employee.id)
-                .filter(
-                    WfhRequest.status == "pending",
-                    Employee.role.notin_(excluded_roles)
-                )
-            )
-            if hr_zone_restricted:
-                pw_query = pw_query.filter(Employee.zone_id == current_user.zone_id)
-            pending_wfh = pw_query.order_by(WfhRequest.created_at.asc()).all()
-        elif current_user.role == "manager":
-            # Subordinates in same department
-            team_query = (
-                db.query(Employee)
-                .filter(
-                    Employee.department_id == current_user.department_id,
-                    Employee.role.in_(["employee", "intern"]),
-                    Employee.is_active == True,
-                )
-            )
-            team_members = team_query.all()
             team_emp_ids = [e.id for e in team_members]
 
-            pending_leaves = (
+            pl_query = apply_subordinate_scope_filter(
                 db.query(LeaveApplication)
-                .filter(
-                    LeaveApplication.employee_id.in_(team_emp_ids),
-                    LeaveApplication.status == "pending",
-                )
-                .order_by(LeaveApplication.created_at.asc())
-                .all()
+                .join(Employee, LeaveApplication.employee_id == Employee.id)
+                .filter(LeaveApplication.status == "pending", LeaveApplication.employee_id != current_user.id),
+                current_user,
+                Employee,
             )
-            pending_wfh = (
+            pending_leaves = pl_query.order_by(LeaveApplication.created_at.asc()).all()
+
+            pw_query = apply_subordinate_scope_filter(
                 db.query(WfhRequest)
-                .filter(
-                    WfhRequest.employee_id.in_(team_emp_ids),
-                    WfhRequest.status == "pending",
-                )
-                .order_by(WfhRequest.created_at.asc())
-                .all()
+                .join(Employee, WfhRequest.employee_id == Employee.id)
+                .filter(WfhRequest.status == "pending", WfhRequest.employee_id != current_user.id),
+                current_user,
+                Employee,
             )
+            pending_wfh = pw_query.order_by(WfhRequest.created_at.asc()).all()
 
     # 5. Team WFH & Leave Calendar / Today's Off (Approvers/Management Only)
     today = get_ist_today()
@@ -668,11 +1033,15 @@ async def leaves_dashboard(
                 .all()
             )
         elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
+            from app.utils.permissions import apply_subordinate_scope_filter
+
             active_today_wfh = (
-                db.query(WfhRequest)
-                .join(Employee, WfhRequest.employee_id == Employee.id)
+                apply_subordinate_scope_filter(
+                    db.query(WfhRequest).join(Employee, WfhRequest.employee_id == Employee.id),
+                    current_user,
+                    Employee,
+                )
                 .filter(
-                    Employee.zone_id == current_user.zone_id,
                     WfhRequest.status == "approved",
                     WfhRequest.start_date <= today,
                     WfhRequest.end_date >= today,
@@ -680,10 +1049,12 @@ async def leaves_dashboard(
                 .all()
             )
             active_today_leaves = (
-                db.query(LeaveApplication)
-                .join(Employee, LeaveApplication.employee_id == Employee.id)
+                apply_subordinate_scope_filter(
+                    db.query(LeaveApplication).join(Employee, LeaveApplication.employee_id == Employee.id),
+                    current_user,
+                    Employee,
+                )
                 .filter(
-                    Employee.zone_id == current_user.zone_id,
                     LeaveApplication.status == "approved",
                     LeaveApplication.start_date <= today,
                     LeaveApplication.end_date >= today,
@@ -714,14 +1085,26 @@ async def leaves_dashboard(
     all_team_leave_profiles = []
     if is_approver and team_members:
         all_team_leave_profiles = bulk_get_team_leave_profiles(db, team_members, current_year)
-        if tab == "team_balances" and q and q.strip():
-            sq = q.strip().lower()
-            all_team_leave_profiles = [
-                p for p in all_team_leave_profiles
-                if sq in (p["employee"].name or "").lower()
-                or sq in (p["employee"].email or "").lower()
-                or sq in (p["employee"].department or "").lower()
-            ]
+        if tab == "team_balances":
+            if q and q.strip():
+                sq = q.strip().lower()
+                all_team_leave_profiles = [
+                    p for p in all_team_leave_profiles
+                    if sq in (p["employee"].name or "").lower()
+                    or sq in (p["employee"].email or "").lower()
+                    or sq in (getattr(p["employee"].department, "name", str(p["employee"].department or "")) or "").lower()
+                    or sq in (str(getattr(p["employee"], "code", "")) or "").lower()
+                ]
+            if department_id:
+                all_team_leave_profiles = [
+                    p for p in all_team_leave_profiles
+                    if p["employee"].department_id == department_id
+                ]
+            if role and role.strip() and role.strip() != "all":
+                all_team_leave_profiles = [
+                    p for p in all_team_leave_profiles
+                    if p["employee"].role == role.strip()
+                ]
 
     team_balances_page = paginate_list(
         all_team_leave_profiles,
@@ -730,8 +1113,175 @@ async def leaves_dashboard(
     )
     team_leave_profiles = team_balances_page.items
 
+    # 7. Team Records History Ledger (Subordinates' Leaves & WFH)
+    all_team_history_records = []
+    total_team_taken_days = 0.0
+    team_history_page = None
+
+    if is_approver:
+        include_leaves = type_filter is None or type_filter.strip().lower() in ["all", "leave", "leaves"]
+        include_wfh = type_filter is None or type_filter.strip().lower() in ["all", "wfh"]
+
+        if include_leaves:
+            hist_leave_q = (
+                db.query(LeaveApplication)
+                .options(
+                    joinedload(LeaveApplication.employee).joinedload(Employee.department),
+                    joinedload(LeaveApplication.employee).joinedload(Employee.zone),
+                    joinedload(LeaveApplication.reviewed_by),
+                    joinedload(LeaveApplication.leave_type),
+                )
+                .join(Employee, LeaveApplication.employee_id == Employee.id)
+                .filter(LeaveApplication.employee_id != current_user.id)
+            )
+
+            if current_user.role in ["manager", "hr", "hr_admin"]:
+                from app.utils.permissions import apply_subordinate_scope_filter
+
+                hist_leave_q = apply_subordinate_scope_filter(hist_leave_q, current_user, Employee)
+            else:
+                if current_user.role != "super_admin":
+                    hist_leave_q = hist_leave_q.filter(Employee.role != "super_admin")
+
+            if department_id:
+                hist_leave_q = hist_leave_q.filter(Employee.department_id == department_id)
+            if role and role.strip() and role.strip() != "all":
+                hist_leave_q = hist_leave_q.filter(Employee.role == role.strip())
+            hist_leave_q = _apply_period_filter(hist_leave_q, LeaveApplication)
+            if status_filter and status_filter.strip() and status_filter.strip().lower() != "all":
+                hist_leave_q = hist_leave_q.filter(LeaveApplication.status == status_filter.strip().lower())
+            if q and q.strip():
+                sq_raw = q.strip().lower()
+                sq = f"%{sq_raw}%"
+                sq_num = sq_raw.lstrip("#").lstrip("0")
+                conds = [
+                    Employee.name.ilike(sq),
+                    Employee.email.ilike(sq),
+                    LeaveApplication.reason.ilike(sq),
+                    cast(Employee.id, String).ilike(sq),
+                ]
+                if sq_num and sq_num.isdigit():
+                    conds.append(Employee.id == int(sq_num))
+                hist_leave_q = hist_leave_q.filter(or_(*conds))
+
+            for l in hist_leave_q.all():
+                all_team_history_records.append({
+                    "id": l.id,
+                    "kind": "leave",
+                    "employee": l.employee,
+                    "leave_type": l.leave_type,
+                    "start_date": l.start_date,
+                    "end_date": l.end_date,
+                    "total_days": l.total_days,
+                    "is_half_day": l.is_half_day,
+                    "half_day_session": l.half_day_session,
+                    "reason": l.reason,
+                    "status": l.status,
+                    "is_direct_allocation": False,
+                    "reviewed_by": l.reviewed_by,
+                    "reviewed_at": l.reviewed_at,
+                    "rejection_reason": l.rejection_reason,
+                    "created_at": l.created_at,
+                })
+
+        if include_wfh:
+            hist_wfh_q = (
+                db.query(WfhRequest)
+                .options(
+                    joinedload(WfhRequest.employee).joinedload(Employee.department),
+                    joinedload(WfhRequest.employee).joinedload(Employee.zone),
+                    joinedload(WfhRequest.reviewed_by),
+                )
+                .join(Employee, WfhRequest.employee_id == Employee.id)
+                .filter(WfhRequest.employee_id != current_user.id)
+            )
+
+            if current_user.role in ["manager", "hr", "hr_admin"]:
+                from app.utils.permissions import apply_subordinate_scope_filter
+
+                hist_wfh_q = apply_subordinate_scope_filter(hist_wfh_q, current_user, Employee)
+            else:
+                if current_user.role != "super_admin":
+                    hist_wfh_q = hist_wfh_q.filter(Employee.role != "super_admin")
+
+            if department_id:
+                hist_wfh_q = hist_wfh_q.filter(Employee.department_id == department_id)
+            if role and role.strip() and role.strip() != "all":
+                hist_wfh_q = hist_wfh_q.filter(Employee.role == role.strip())
+            hist_wfh_q = _apply_period_filter(hist_wfh_q, WfhRequest)
+            if status_filter and status_filter.strip() and status_filter.strip().lower() != "all":
+                hist_wfh_q = hist_wfh_q.filter(WfhRequest.status == status_filter.strip().lower())
+            if q and q.strip():
+                sq_raw = q.strip().lower()
+                sq = f"%{sq_raw}%"
+                sq_num = sq_raw.lstrip("#").lstrip("0")
+                conds = [
+                    Employee.name.ilike(sq),
+                    Employee.email.ilike(sq),
+                    WfhRequest.reason.ilike(sq),
+                    cast(Employee.id, String).ilike(sq),
+                ]
+                if sq_num and sq_num.isdigit():
+                    conds.append(Employee.id == int(sq_num))
+                hist_wfh_q = hist_wfh_q.filter(or_(*conds))
+
+            for w in hist_wfh_q.all():
+                all_team_history_records.append({
+                    "id": w.id,
+                    "kind": "wfh",
+                    "employee": w.employee,
+                    "leave_type": None,
+                    "start_date": w.start_date,
+                    "end_date": w.end_date,
+                    "total_days": w.total_days,
+                    "is_half_day": w.is_half_day,
+                    "half_day_session": w.half_day_session,
+                    "reason": w.reason,
+                    "status": w.status,
+                    "is_direct_allocation": w.is_direct_allocation,
+                    "reviewed_by": w.reviewed_by,
+                    "reviewed_at": w.reviewed_at,
+                    "rejection_reason": w.rejection_reason,
+                    "created_at": w.created_at,
+                })
+
+        total_team_taken_days = sum(item["total_days"] for item in all_team_history_records if item["status"] == "approved")
+
+        all_team_history_records.sort(
+            key=lambda x: (
+                x["start_date"] or datetime.date.min,
+                x["created_at"].replace(tzinfo=None) if x["created_at"] else datetime.datetime.min
+            ),
+            reverse=True
+        )
+
+        team_history_page = paginate_list(
+            all_team_history_records,
+            page=page if tab == "team_history" else 1,
+            page_size=page_size or 20
+        )
+        if team_history_page and team_history_page.items:
+            hist_conflicts = get_leave_work_conflicts(db, team_history_page.items)
+            for item in team_history_page.items:
+                if item.get("kind") == "leave":
+                    c_dates = hist_conflicts.get(item["id"], [])
+                    item["has_work_conflict"] = bool(c_dates)
+                    item["conflict_dates"] = c_dates
+                else:
+                    item["has_work_conflict"] = False
+                    item["conflict_dates"] = []
+
     context = {
         "user": current_user,
+        "is_higher_role": is_higher_role,
+        "selected_scope": selected_scope,
+        "selected_role": role or "all",
+        "selected_dept_id": department_id,
+        "selected_type": type_filter or "all",
+        "selected_date": date or "",
+        "selected_month": month or 0,
+        "filter_year": year or 0,
+        "available_years": list(range(get_ist_today().year, get_ist_today().year - 4, -1)),
         "tab": tab,
         "selected_year": current_year,
         "leave_types": applicable_leave_types,
@@ -749,6 +1299,10 @@ async def leaves_dashboard(
         "team_leave_profiles": team_leave_profiles,
         "team_balances_page": team_balances_page,
         "total_team_profiles_count": len(all_team_leave_profiles),
+        "team_history_items": team_history_page.items if team_history_page else [],
+        "team_history_page": team_history_page,
+        "total_team_history_count": len(all_team_history_records),
+        "total_team_taken_days": round(total_team_taken_days, 1),
         "active_today_wfh": active_today_wfh,
         "active_today_leaves": active_today_leaves,
         "today": today,
@@ -761,6 +1315,8 @@ async def leaves_dashboard(
             return templates.TemplateResponse(request, "leaves/partials/_my_leaves_table.html", context)
         elif tab == "my_wfh":
             return templates.TemplateResponse(request, "leaves/partials/_my_wfh_table.html", context)
+        elif tab == "team_history":
+            return templates.TemplateResponse(request, "leaves/partials/_team_history_table.html", context)
         elif tab == "team_balances":
             return templates.TemplateResponse(request, "leaves/partials/_team_balances_table.html", context)
         return templates.TemplateResponse(request, "leaves/partials/_content.html", context)
@@ -801,6 +1357,13 @@ async def apply_leave(
             category="error",
         )
 
+    if s_date < get_ist_today():
+        return flash_redirect(
+            url="/leaves",
+            message="Past dates cannot be selected. Start date must be today or later.",
+            category="error",
+        )
+
     if s_date > e_date:
         return flash_redirect(
             url="/leaves",
@@ -830,7 +1393,14 @@ async def apply_leave(
             category="error",
         )
 
-    total_days = calculate_leave_days(s_date, e_date, is_half_day)
+    calc = calculate_working_leave_days(db, current_user, s_date, e_date, is_half_day if s_date == e_date else False)
+    total_days = calc["working_days"]
+    if total_days <= 0:
+        return flash_redirect(
+            url="/leaves",
+            message="Selected dates fall only on week-offs or declared company holidays. No leave days needed.",
+            category="error",
+        )
     year = s_date.year
 
     # Ensure balance record
@@ -858,21 +1428,20 @@ async def apply_leave(
                 category="error",
             )
 
-    # Check overlapping pending or approved leave requests
-    overlap = (
-        db.query(LeaveApplication)
-        .filter(
-            LeaveApplication.employee_id == current_user.id,
-            LeaveApplication.status.in_(["pending", "approved"]),
-            LeaveApplication.start_date <= e_date,
-            LeaveApplication.end_date >= s_date,
-        )
-        .first()
+    # Check overlapping pending or approved leave or WFH requests
+    conflict_msg = check_request_date_conflicts(
+        db=db,
+        employee_id=current_user.id,
+        start_date=s_date,
+        end_date=e_date,
+        is_half_day=is_half_day,
+        half_day_session=half_day_session if is_half_day else None,
+        request_kind="leave",
     )
-    if overlap:
+    if conflict_msg:
         return flash_redirect(
             url="/leaves",
-            message="You already have a leave application covering these dates.",
+            message=conflict_msg,
             category="error",
         )
 
@@ -907,6 +1476,7 @@ async def apply_leave(
         status="applied",
         reason=reason.strip(),
     )
+    notify_leave_applied(db, current_user, "leave", s_date, e_date, background_tasks)
 
     return flash_redirect(
         url="/leaves",
@@ -991,6 +1561,7 @@ async def approve_leave(
         status="approved",
         reason=app.reason,
     )
+    notify_leave_status(db, app.employee_id, "leave", "approved", app.start_date, app.end_date, current_user.name, background_tasks)
 
     return flash_redirect(
         url="/leaves?tab=approvals",
@@ -1073,6 +1644,7 @@ async def reject_leave(
         reason=app.reason,
         reviewer_remarks=rejection_reason.strip(),
     )
+    notify_leave_status(db, app.employee_id, "leave", "rejected", app.start_date, app.end_date, current_user.name, background_tasks)
 
     return flash_redirect(
         url="/leaves?tab=approvals",
@@ -1088,11 +1660,20 @@ async def cancel_leave(
     db: Session = Depends(get_db),
     current_user: Employee = Depends(require_auth),
 ):
-    app = db.query(LeaveApplication).filter(LeaveApplication.id == application_id).first()
+    app = db.query(LeaveApplication).options(joinedload(LeaveApplication.employee)).filter(LeaveApplication.id == application_id).first()
     if not app:
         raise HTTPException(status_code=404, detail="Leave application not found")
 
-    if app.employee_id != current_user.id and current_user.role not in ["super_admin", "admin", "hr", "hr_admin"]:
+    is_admin_or_hr = current_user.role in ["super_admin", "admin", "hr", "hr_admin"]
+    is_manager_of_target = (
+        current_user.role == "manager"
+        and app.employee is not None
+        and app.employee_id != current_user.id
+        and can_access_subordinate(current_user, app.employee)
+    )
+    can_revoke_past = is_admin_or_hr or is_manager_of_target
+
+    if app.employee_id != current_user.id and not can_revoke_past:
         raise HTTPException(status_code=403, detail="Not permitted to cancel this request")
 
     if app.status not in ["pending", "approved"]:
@@ -1101,6 +1682,35 @@ async def cancel_leave(
             message="Only pending or approved leaves can be cancelled.",
             category="error",
         )
+
+    today = get_ist_today()
+
+    if not can_revoke_past:
+        if app.start_date < today:
+            return flash_redirect(
+                url="/leaves",
+                message="Past leaves cannot be cancelled by employees because the date has already passed. Please contact HR.",
+                category="error",
+            )
+    else:
+        if app.start_date < today:
+            finalized_payslip = (
+                db.query(Payslip)
+                .filter(
+                    Payslip.employee_id == app.employee_id,
+                    Payslip.month == app.start_date.month,
+                    Payslip.year == app.start_date.year,
+                    Payslip.status.in_(["finalized", "paid"]),
+                )
+                .first()
+            )
+            if finalized_payslip:
+                month_name = app.start_date.strftime("%B %Y")
+                return flash_redirect(
+                    url="/leaves",
+                    message=f"Cannot cancel leave for finalized payroll month {month_name}. Reopen the payslip first.",
+                    category="error",
+                )
 
     # Revert balances
     year = app.start_date.year
@@ -1120,8 +1730,23 @@ async def cancel_leave(
         elif app.status == "approved":
             balance.used_days = max(0.0, balance.used_days - app.total_days)
 
+    old_status = app.status
     app.status = "cancelled"
+
+    action_name = "LEAVE_REVOCATION_RETROSPECTIVE" if (can_revoke_past and app.start_date < today) else "LEAVE_CANCELLED"
+    audit = AuditLog(
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        action=action_name,
+        entity="LeaveApplication",
+        entity_id=app.id,
+        old_value=old_status,
+        new_value=f"Leave application cancelled by {current_user.name} ({current_user.email}). Quota balance reverted.",
+    )
+    db.add(audit)
     db.commit()
+    if current_user.id != app.employee_id:
+        notify_leave_status(db, app.employee_id, "leave", "revoked", app.start_date, app.end_date, current_user.name)
 
     return flash_redirect(
         url="/leaves",
@@ -1166,6 +1791,13 @@ async def apply_wfh(
             category="error",
         )
 
+    if s_date < get_ist_today():
+        return flash_redirect(
+            url="/leaves",
+            message="Past dates cannot be selected. Start date must be today or later.",
+            category="error",
+        )
+
     if s_date > e_date:
         return flash_redirect(
             url="/leaves",
@@ -1175,21 +1807,20 @@ async def apply_wfh(
 
     total_days = calculate_leave_days(s_date, e_date, is_half_day)
 
-    # Check overlapping WFH requests
-    overlap = (
-        db.query(WfhRequest)
-        .filter(
-            WfhRequest.employee_id == current_user.id,
-            WfhRequest.status.in_(["pending", "approved"]),
-            WfhRequest.start_date <= e_date,
-            WfhRequest.end_date >= s_date,
-        )
-        .first()
+    # Check overlapping WFH or Leave requests
+    conflict_msg = check_request_date_conflicts(
+        db=db,
+        employee_id=current_user.id,
+        start_date=s_date,
+        end_date=e_date,
+        is_half_day=is_half_day,
+        half_day_session=half_day_session if is_half_day else None,
+        request_kind="wfh",
     )
-    if overlap:
+    if conflict_msg:
         return flash_redirect(
             url="/leaves",
-            message="You already have a WFH request covering these dates.",
+            message=conflict_msg,
             category="error",
         )
 
@@ -1206,6 +1837,7 @@ async def apply_wfh(
     )
     db.add(wfh)
     db.commit()
+    notify_leave_applied(db, current_user, "wfh", s_date, e_date)
 
     return flash_redirect(
         url="/leaves",
@@ -1259,46 +1891,33 @@ async def allocate_wfh(
         target_emp = db.query(Employee).filter(Employee.id == employee_id, Employee.is_active == True).first()
         if not target_emp:
             return flash_redirect(url="/leaves?tab=approvals", message="Selected employee not found.", category="error")
-        if current_user.role == "manager":
-            if (
-                not current_user.department_id
-                or target_emp.department_id != current_user.department_id
-                or target_emp.role in ["super_admin", "admin", "hr", "hr_admin"]
-            ):
+        if current_user.role in ["manager", "hr", "hr_admin"]:
+            from app.utils.permissions import can_access_subordinate
+
+            if not can_access_subordinate(current_user, target_emp):
                 raise HTTPException(status_code=403, detail="Not authorized to allocate WFH for this employee.")
-        elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
-            if target_emp.zone_id != current_user.zone_id:
-                raise HTTPException(status_code=403, detail="Not authorized to allocate WFH for an employee outside your assigned zone.")
         target_employees = [target_emp]
 
     elif target_type == "department":
         if not department_id:
             return flash_redirect(url="/leaves?tab=approvals", message="Please select a department.", category="error")
-        if current_user.role == "manager" and department_id != current_user.department_id:
-            raise HTTPException(status_code=403, detail="Managers can only allocate WFH to their assigned department.")
         dept_q = db.query(Employee).filter(
             Employee.department_id == department_id,
             Employee.is_active == True,
         )
-        if current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
-            dept_q = dept_q.filter(Employee.zone_id == current_user.zone_id)
+        if current_user.role in ["manager", "hr", "hr_admin"]:
+            from app.utils.permissions import apply_subordinate_scope_filter
+
+            dept_q = apply_subordinate_scope_filter(dept_q, current_user, Employee)
         target_employees = dept_q.all()
 
     else:  # "all"
-        if current_user.role == "manager":
-            target_employees = db.query(Employee).filter(
-                Employee.department_id == current_user.department_id,
-                Employee.is_active == True,
-            ).all()
-        elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
-            target_employees = db.query(Employee).filter(
-                Employee.zone_id == current_user.zone_id,
-                Employee.is_active == True,
-            ).all()
-        else:
-            target_employees = db.query(Employee).filter(
-                Employee.is_active == True,
-            ).all()
+        all_q = db.query(Employee).filter(Employee.is_active == True)
+        if current_user.role in ["manager", "hr", "hr_admin"]:
+            from app.utils.permissions import apply_subordinate_scope_filter
+
+            all_q = apply_subordinate_scope_filter(all_q, current_user, Employee)
+        target_employees = all_q.all()
 
     if not target_employees:
         return flash_redirect(url="/leaves?tab=approvals", message="No active employees found for this selection.", category="error")
@@ -1407,7 +2026,6 @@ async def bulk_grant_leave(
     if not leave_type:
         return flash_redirect(url="/leaves?tab=approvals", message="Invalid or inactive leave type.", category="error")
 
-    total_days = calculate_leave_days(s_date, e_date, is_half_day if s_date == e_date else False)
     now_ist = get_ist_now()
 
     # 1. Resolve target employees
@@ -1419,35 +2037,33 @@ async def bulk_grant_leave(
         target_emp = db.query(Employee).filter(Employee.id == employee_id, Employee.is_active == True).first()
         if not target_emp:
             return flash_redirect(url="/leaves?tab=approvals", message="Selected employee not found.", category="error")
-        if current_user.role == "manager":
-            if (
-                not current_user.department_id
-                or target_emp.department_id != current_user.department_id
-                or target_emp.role in ["super_admin", "admin", "hr", "hr_admin"]
-            ):
+        if current_user.role in ["manager", "hr", "hr_admin"]:
+            from app.utils.permissions import can_access_subordinate
+
+            if not can_access_subordinate(current_user, target_emp):
                 raise HTTPException(status_code=403, detail="Not authorized to grant leave for this employee.")
         target_employees = [target_emp]
 
     elif target_type == "department":
         if not department_id:
             return flash_redirect(url="/leaves?tab=approvals", message="Please select a department.", category="error")
-        if current_user.role == "manager" and department_id != current_user.department_id:
-            raise HTTPException(status_code=403, detail="Managers can only grant leave to their assigned department.")
-        target_employees = db.query(Employee).filter(
+        dept_q = db.query(Employee).filter(
             Employee.department_id == department_id,
             Employee.is_active == True,
-        ).all()
+        )
+        if current_user.role in ["manager", "hr", "hr_admin"]:
+            from app.utils.permissions import apply_subordinate_scope_filter
+
+            dept_q = apply_subordinate_scope_filter(dept_q, current_user, Employee)
+        target_employees = dept_q.all()
 
     else:  # "all"
-        if current_user.role == "manager":
-            target_employees = db.query(Employee).filter(
-                Employee.department_id == current_user.department_id,
-                Employee.is_active == True,
-            ).all()
-        else:
-            target_employees = db.query(Employee).filter(
-                Employee.is_active == True,
-            ).all()
+        all_q = db.query(Employee).filter(Employee.is_active == True)
+        if current_user.role in ["manager", "hr", "hr_admin"]:
+            from app.utils.permissions import apply_subordinate_scope_filter
+
+            all_q = apply_subordinate_scope_filter(all_q, current_user, Employee)
+        target_employees = all_q.all()
 
     if not target_employees:
         return flash_redirect(url="/leaves?tab=approvals", message="No active employees found for this selection.", category="error")
@@ -1457,6 +2073,12 @@ async def bulk_grant_leave(
     for emp in target_employees:
         # Check gender applicability (e.g. skip maternity leave for males)
         if not is_leave_type_applicable(leave_type, emp.gender):
+            continue
+
+        emp_days = calculate_working_leave_days(
+            db, emp, s_date, e_date, is_half_day if s_date == e_date else False
+        )["working_days"]
+        if emp_days <= 0:
             continue
 
         # Check existing approved leave overlap
@@ -1474,7 +2096,7 @@ async def bulk_grant_leave(
             leave_type_id=leave_type.id,
             start_date=s_date,
             end_date=e_date,
-            total_days=total_days,
+            total_days=emp_days,
             is_half_day=is_half_day if s_date == e_date else False,
             half_day_session=half_day_session if (is_half_day and s_date == e_date) else None,
             reason=reason.strip(),
@@ -1493,7 +2115,7 @@ async def bulk_grant_leave(
                 LeaveBalance.year == s_date.year,
             ).first()
             if bal:
-                bal.used_days += total_days
+                bal.used_days += emp_days
 
         if send_email and emp.email:
             background_tasks.add_task(
@@ -1670,6 +2292,7 @@ async def approve_wfh(
         status="approved",
         reason=wfh.reason,
     )
+    notify_leave_status(db, wfh.employee_id, "wfh", "approved", wfh.start_date, wfh.end_date, current_user.name, background_tasks)
 
     return flash_redirect(
         url="/leaves?tab=approvals",
@@ -1736,6 +2359,7 @@ async def reject_wfh(
         reason=wfh.reason,
         reviewer_remarks=rejection_reason.strip(),
     )
+    notify_leave_status(db, wfh.employee_id, "wfh", "rejected", wfh.start_date, wfh.end_date, current_user.name, background_tasks)
 
     return flash_redirect(
         url="/leaves?tab=approvals",
@@ -1751,15 +2375,74 @@ async def cancel_wfh(
     db: Session = Depends(get_db),
     current_user: Employee = Depends(require_auth),
 ):
-    wfh = db.query(WfhRequest).filter(WfhRequest.id == request_id).first()
+    wfh = db.query(WfhRequest).options(joinedload(WfhRequest.employee)).filter(WfhRequest.id == request_id).first()
     if not wfh:
         raise HTTPException(status_code=404, detail="WFH request not found")
 
-    if wfh.employee_id != current_user.id and current_user.role not in ["super_admin", "admin", "hr", "hr_admin"]:
+    is_admin_or_hr = current_user.role in ["super_admin", "admin", "hr", "hr_admin"]
+    is_manager_of_target = (
+        current_user.role == "manager"
+        and wfh.employee is not None
+        and wfh.employee_id != current_user.id
+        and can_access_subordinate(current_user, wfh.employee)
+    )
+    can_revoke_past = is_admin_or_hr or is_manager_of_target
+
+    if wfh.employee_id != current_user.id and not can_revoke_past:
         raise HTTPException(status_code=403, detail="Not permitted to cancel this request")
 
+    if wfh.status not in ["pending", "approved"]:
+        return flash_redirect(
+            url="/leaves",
+            message=f"Cannot cancel a WFH request with status '{wfh.status}'. Only pending or approved requests can be cancelled.",
+            category="error",
+        )
+
+    today = get_ist_today()
+    if not can_revoke_past:
+        if wfh.start_date < today:
+            return flash_redirect(
+                url="/leaves",
+                message="Past Work From Home requests cannot be cancelled by employees because the date has already passed. Please contact HR.",
+                category="error",
+            )
+    else:
+        if wfh.start_date < today:
+            finalized_payslip = (
+                db.query(Payslip)
+                .filter(
+                    Payslip.employee_id == wfh.employee_id,
+                    Payslip.month == wfh.start_date.month,
+                    Payslip.year == wfh.start_date.year,
+                    Payslip.status.in_(["finalized", "paid"]),
+                )
+                .first()
+            )
+            if finalized_payslip:
+                month_name = wfh.start_date.strftime("%B %Y")
+                return flash_redirect(
+                    url="/leaves",
+                    message=f"Cannot cancel WFH for finalized payroll month {month_name}. Reopen the payslip first.",
+                    category="error",
+                )
+
+    old_status = wfh.status
     wfh.status = "cancelled"
+
+    action_name = "WFH_REVOCATION_RETROSPECTIVE" if (can_revoke_past and wfh.start_date < today) else "WFH_CANCELLED"
+    audit = AuditLog(
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        action=action_name,
+        entity="WfhRequest",
+        entity_id=wfh.id,
+        old_value=old_status,
+        new_value=f"WFH request cancelled by {current_user.name} ({current_user.email}).",
+    )
+    db.add(audit)
     db.commit()
+    if current_user.id != wfh.employee_id:
+        notify_leave_status(db, wfh.employee_id, "wfh", "revoked", wfh.start_date, wfh.end_date, current_user.name)
 
     return flash_redirect(
         url="/leaves",
@@ -2157,83 +2840,112 @@ async def toggle_leave_type_status(
 @router.get("/export-excel")
 async def export_leaves_ledger(
     year: Optional[int] = None,
+    month: Optional[int] = None,
+    date: Optional[str] = None,
+    tab: Optional[str] = None,
     status: Optional[str] = "all",
     type_id: Optional[int] = None,
-    subtab: Optional[str] = "leaves",
+    subtab: Optional[str] = None,
+    type_filter: Optional[str] = None,
+    scope: Optional[str] = None,
+    q: Optional[str] = None,
+    role: Optional[str] = None,
+    dept_id: Optional[str] = None,
     db: Session = Depends(get_db),
     current_user: Employee = Depends(require_auth),
 ):
-    """Exports leave applications or WFH requests ledger to Excel matching active filters."""
+    """Exports leave applications and/or WFH requests ledger to Excel matching active tab, scope & filters."""
     today = get_ist_today()
-    sel_year = year or today.year
+    sel_year = year if (year and year > 0) else today.year
+    dept_id_int = int(dept_id) if (dept_id and str(dept_id).strip().isdigit()) else None
+    effective_type = (type_filter or subtab or "all").strip().lower()
 
-    if subtab == "wfh":
-        query = db.query(WfhRequest).join(Employee, WfhRequest.employee_id == Employee.id)
-        if current_user.role in ["employee", "intern"]:
-            query = query.filter(WfhRequest.employee_id == current_user.id)
-        elif current_user.role == "manager":
-            query = query.filter(
-                or_(
-                    WfhRequest.employee_id == current_user.id,
-                    and_(
-                        Employee.department_id == current_user.department_id,
-                        Employee.role.notin_(["super_admin", "admin", "hr", "hr_admin"])
-                    )
-                )
-            )
-        elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
-            query = query.filter(
-                or_(
-                    WfhRequest.employee_id == current_user.id,
-                    and_(
-                        Employee.zone_id == current_user.zone_id,
-                        Employee.role.notin_(["super_admin", "admin"])
-                    )
-                )
-            )
+    filter_date_obj = None
+    if date and date.strip():
+        try:
+            filter_date_obj = datetime.date.fromisoformat(date.strip())
+        except ValueError:
+            filter_date_obj = None
 
-        if sel_year:
-            query = query.filter(extract("year", WfhRequest.start_date) == sel_year)
-        if status and status.strip() and status.lower() != "all":
-            query = query.filter(WfhRequest.status == status.strip().lower())
+    effective_status = status
+    if tab == "approvals":
+        effective_status = "pending"
+    elif tab == "today_status":
+        effective_status = "approved"
+        filter_date_obj = today
 
-        records = query.order_by(WfhRequest.start_date.desc()).all()
+    is_higher = current_user.role in ["super_admin", "admin", "hr", "hr_admin", "manager"]
+    if not is_higher:
+        effective_scope = "my"
+    elif current_user.role in ["super_admin", "admin"]:
+        effective_scope = "team"
     else:
-        query = db.query(LeaveApplication).join(Employee, LeaveApplication.employee_id == Employee.id)
-        if current_user.role in ["employee", "intern"]:
-            query = query.filter(LeaveApplication.employee_id == current_user.id)
-        elif current_user.role == "manager":
-            query = query.filter(
-                or_(
-                    LeaveApplication.employee_id == current_user.id,
-                    and_(
-                        Employee.department_id == current_user.department_id,
-                        Employee.role.notin_(["super_admin", "admin", "hr", "hr_admin"])
-                    )
-                )
-            )
-        elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
-            query = query.filter(
-                or_(
-                    LeaveApplication.employee_id == current_user.id,
-                    and_(
-                        Employee.zone_id == current_user.zone_id,
-                        Employee.role.notin_(["super_admin", "admin"])
-                    )
-                )
-            )
+        effective_scope = "my" if scope == "my" else "team"
 
-        if sel_year:
-            query = query.filter(extract("year", LeaveApplication.start_date) == sel_year)
-        if status and status.strip() and status.lower() != "all":
-            query = query.filter(LeaveApplication.status == status.strip().lower())
+    def _apply_common(qry, model):
+        if effective_scope == "my":
+            qry = qry.filter(model.employee_id == current_user.id)
+        else:
+            qry = qry.filter(model.employee_id != current_user.id)
+            if current_user.role in ["manager", "hr", "hr_admin"]:
+                from app.utils.permissions import apply_subordinate_scope_filter
+
+                qry = apply_subordinate_scope_filter(qry, current_user, Employee)
+        if filter_date_obj:
+            qry = qry.filter(model.start_date <= filter_date_obj, model.end_date >= filter_date_obj)
+        elif month and 1 <= month <= 12:
+            import calendar as _cal
+            _, last_day = _cal.monthrange(sel_year, month)
+            qry = qry.filter(
+                model.start_date <= datetime.date(sel_year, month, last_day),
+                model.end_date >= datetime.date(sel_year, month, 1),
+            )
+        elif sel_year:
+            qry = qry.filter(extract("year", model.start_date) == sel_year)
+
+        if effective_status and effective_status.strip() and effective_status.lower() != "all":
+            qry = qry.filter(model.status == effective_status.strip().lower())
+        if effective_scope == "team" and role and role.strip() and role.lower() != "all":
+            qry = qry.filter(Employee.role == role.strip().lower())
+        if effective_scope == "team" and dept_id_int and dept_id_int > 0:
+            qry = qry.filter(Employee.department_id == dept_id_int)
+        if q and q.strip():
+            sq_raw = q.strip().lower()
+            term = f"%{sq_raw}%"
+            sq_num = sq_raw.lstrip("#").lstrip("0")
+            conds = [Employee.name.ilike(term), model.reason.ilike(term), cast(Employee.id, String).ilike(term)]
+            if sq_num and sq_num.isdigit():
+                conds.append(Employee.id == int(sq_num))
+            qry = qry.filter(or_(*conds))
+        return qry
+
+    leave_records = []
+    if effective_type in ("all", "leave", "leaves"):
+        lq = _apply_common(
+            db.query(LeaveApplication).join(Employee, LeaveApplication.employee_id == Employee.id),
+            LeaveApplication,
+        )
         if type_id and type_id > 0:
-            query = query.filter(LeaveApplication.leave_type_id == type_id)
+            lq = lq.filter(LeaveApplication.leave_type_id == type_id)
+        leave_records = lq.order_by(LeaveApplication.start_date.desc(), LeaveApplication.id.desc()).all()
 
-        records = query.order_by(LeaveApplication.start_date.desc()).all()
+    wfh_records = []
+    if effective_type in ("all", "wfh"):
+        wq = _apply_common(
+            db.query(WfhRequest).join(Employee, WfhRequest.employee_id == Employee.id),
+            WfhRequest,
+        )
+        wfh_records = wq.order_by(WfhRequest.start_date.desc(), WfhRequest.id.desc()).all()
+
+    if tab in ("approvals", "today_status"):
+        # Leaves first, then WFH
+        records = leave_records + wfh_records
+    else:
+        records = leave_records + wfh_records
+        records.sort(key=lambda r: (r.start_date or datetime.date.min, r.id or 0), reverse=True)
 
     company = db.query(Company).first()
-    return export_leaves_excel(records, company, year=sel_year, status_filter=status)
+    return export_leaves_excel(records, company, year=sel_year, status_filter=effective_status)
 
 
 @router.get("/balances/export-excel")
@@ -2253,10 +2965,10 @@ async def export_leave_balances_spreadsheet(
         Employee.role != "super_admin"
     )
 
-    if current_user.role == "manager":
-        query = query.filter(Employee.department_id == current_user.department_id)
-    elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
-        query = query.filter(Employee.zone_id == current_user.zone_id)
+    if current_user.role in ["manager", "hr", "hr_admin"]:
+        from app.utils.permissions import apply_subordinate_scope_filter
+
+        query = apply_subordinate_scope_filter(query, current_user, Employee)
     elif dept_id and dept_id > 0:
         query = query.filter(Employee.department_id == dept_id)
 

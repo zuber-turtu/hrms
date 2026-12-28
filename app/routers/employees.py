@@ -22,6 +22,7 @@ from app.models.attendance import Attendance
 from app.models.payroll import Payslip
 from app.models.company import Company, CompanyZone
 from app.dependencies import require_auth, RoleChecker, get_password_hash, create_access_token
+from app.utils.password_policy import validate_password_strength
 from app.models.audit import AuditLog
 from app.config import settings
 from app.utils.timezone import get_ist_today, get_ist_now
@@ -36,17 +37,53 @@ from app.services.email_service import (
     send_password_reset_email,
 )
 from app.utils.permissions import (
+    ROLE_HIERARCHY,
     can_manage_employee,
     can_assign_role,
     assert_can_manage_employee,
     assert_can_assign_role,
     get_role_rank,
+    resolve_assigned_hr,
+    validate_reporting_assignment,
+    validate_hr_assignment,
+    clear_subordinate_assignments,
+    can_access_subordinate,
+    apply_subordinate_scope_filter,
 )
+
+
+def _parse_optional_int(val: Optional[str]) -> Optional[int]:
+    if val is None:
+        return None
+    s = str(val).strip()
+    return int(s) if s.isdigit() else None
+
+
+def _get_assignment_options(db: Session, target_role: str = "employee", exclude_emp_id: Optional[int] = None):
+    mgr_q = (
+        db.query(Employee)
+        .options(joinedload(Employee.department))
+        .filter(Employee.is_active == True, Employee.role.in_(["manager", "hr", "hr_admin", "admin", "super_admin"]))
+    )
+    if exclude_emp_id is not None:
+        mgr_q = mgr_q.filter(Employee.id != exclude_emp_id)
+    manager_options = mgr_q.order_by(Employee.name.asc()).all()
+
+    hr_q = (
+        db.query(Employee)
+        .options(joinedload(Employee.zone))
+        .filter(Employee.is_active == True, Employee.role.in_(["hr", "hr_admin"]))
+    )
+    if exclude_emp_id is not None:
+        hr_q = hr_q.filter(Employee.id != exclude_emp_id)
+    hr_options = hr_q.order_by(Employee.name.asc()).all()
+    return manager_options, hr_options
 
 
 router = APIRouter(prefix="/employees")
 
 allow_hr_admin = RoleChecker(["super_admin", "admin", "hr", "hr_admin"])
+allow_managers = RoleChecker(["super_admin", "admin", "hr", "hr_admin", "manager"])
 
 MAX_AVATAR_FILE_SIZE = 2 * 1024 * 1024  # 2 MB
 ALLOWED_AVATAR_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
@@ -107,6 +144,62 @@ def resolve_dept_and_desig(
     return dept_id, desig_id
 
 
+def deactivate_employee_account(
+    db: Session,
+    employee: Employee,
+    actor: Employee,
+    leaving_date: Optional[datetime.date] = None,
+) -> None:
+    """Safely offboards an employee: revokes sessions, clears subordinate links, and lapses pending requests."""
+    from app.models.leave import LeaveApplication, WfhRequest
+
+    employee.is_active = False
+    employee.leaving_date = leaving_date or get_ist_today()
+    employee.token_version = (employee.token_version or 1) + 1
+
+    clear_subordinate_assignments(db, employee.id)
+
+    db.query(LeaveApplication).filter(
+        LeaveApplication.employee_id == employee.id,
+        LeaveApplication.status == "pending",
+    ).update(
+        {"status": "lapsed", "rejection_reason": "Auto-lapsed on employee deactivation"},
+        synchronize_session=False,
+    )
+    db.query(WfhRequest).filter(
+        WfhRequest.employee_id == employee.id,
+        WfhRequest.status == "pending",
+    ).update(
+        {"status": "lapsed", "rejection_reason": "Auto-lapsed on employee deactivation"},
+        synchronize_session=False,
+    )
+
+    db.add(AuditLog(
+        actor_id=actor.id,
+        actor_email=actor.email,
+        action="DEACTIVATE_EMPLOYEE",
+        entity="Employee",
+        entity_id=employee.id,
+        old_value="active",
+        new_value=f"inactive (leaving_date={employee.leaving_date})",
+    ))
+
+
+def reactivate_employee_account(db: Session, employee: Employee, actor: Employee) -> None:
+    """Restores an archived employee account and clears leaving_date."""
+    employee.is_active = True
+    employee.leaving_date = None
+    db.add(AuditLog(
+        actor_id=actor.id,
+        actor_email=actor.email,
+        action="REACTIVATE_EMPLOYEE",
+        entity="Employee",
+        entity_id=employee.id,
+        old_value="inactive",
+        new_value="active",
+    ))
+
+
 @router.get("", response_class=HTMLResponse)
 @router.get("/", response_class=HTMLResponse)
 async def list_employees(
@@ -118,8 +211,9 @@ async def list_employees(
     zone_id: Optional[Union[int, str]] = None,
     sort: Optional[str] = "name_asc",
     letter: Optional[str] = None,
+    status: Optional[str] = "active",
     db: Session = Depends(get_db),
-    current_user: Employee = Depends(allow_hr_admin),
+    current_user: Employee = Depends(allow_managers),
 ):
     from app.utils.pagination import paginate_query
 
@@ -139,18 +233,15 @@ async def list_employees(
 
     base_query = db.query(Employee)
 
-    # Scoping for Managers: only employees in their department
-    if current_user.role == "manager":
-        base_query = base_query.filter(
-            Employee.department_id == current_user.department_id,
-            Employee.role.notin_(["super_admin", "admin", "hr", "hr_admin"])
-        )
-    # Scoping for HR: restricted strictly to their assigned zone if hr_zone_scope is 'zone_only'
-    elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all") == "zone_only" and current_user.zone_id:
-        base_query = base_query.filter(
-            Employee.zone_id == current_user.zone_id,
-            Employee.role.notin_(["super_admin", "admin"])
-        )
+    status_clean = (status or "active").strip().lower()
+    if status_clean == "inactive":
+        base_query = base_query.filter(Employee.is_active == False)
+    elif status_clean != "all":
+        status_clean = "active"
+        base_query = base_query.filter(Employee.is_active == True)
+
+    if current_user.role in ["manager", "hr", "hr_admin"]:
+        base_query = apply_subordinate_scope_filter(base_query, current_user, Employee)
 
     # Calculate letter counts for active A-Z indicators directly in SQL (no full table load)
     total_scoped_count = base_query.count()
@@ -171,6 +262,9 @@ async def list_employees(
         search_term = f"%{search_raw}%"
         
         id_conditions = []
+        last_segment = search_raw.rsplit("-", 1)[-1].strip() if "-" in search_raw else ""
+        if last_segment and last_segment.isdigit():
+            id_conditions.append(Employee.id == int(last_segment))
         digits_only = "".join(filter(str.isdigit, search_raw))
         is_explicit_id = (
             search_raw.startswith("#") or 
@@ -254,6 +348,7 @@ async def list_employees(
         "current_zone_id": parsed_zone_id,
         "zones": zones,
         "current_q": q or "",
+        "current_status": status_clean,
     }
 
     if request.headers.get("HX-Request"):
@@ -280,6 +375,7 @@ async def create_employee_form(
     departments = db.query(Department).all()
     designations = db.query(Designation).all()
     zones = db.query(CompanyZone).filter(CompanyZone.is_active == True).order_by(CompanyZone.name.asc()).all()
+    manager_options, hr_options = _get_assignment_options(db, "employee")
     return templates.TemplateResponse(
         request=request,
         name="employees/create_or_edit.html",
@@ -289,6 +385,8 @@ async def create_employee_form(
             "departments": departments,
             "designations": designations,
             "zones": zones,
+            "manager_options": manager_options,
+            "hr_options": hr_options,
             "today": get_ist_today(),
         },
     )
@@ -306,6 +404,8 @@ async def create_employee(
     email: Optional[str] = Form(None),
     zone_id: Optional[int] = Form(None),
     hr_zone_scope: Optional[str] = Form("all"),
+    reporting_manager_id: Optional[str] = Form(None),
+    assigned_hr_id: Optional[str] = Form(None),
     department_id: Optional[int] = Form(None),
     designation_id: Optional[int] = Form(None),
     joining_date: Optional[str] = Form(None),
@@ -384,6 +484,10 @@ async def create_employee(
 
     canonical_email = clean_company if clean_company else clean_personal
 
+    pw_err = validate_password_strength(password)
+    if pw_err:
+        return flash_redirect(url="/employees/create", message=pw_err, category="error")
+
     hashed_password = get_password_hash(password)
     resolved_dept_id, resolved_desig_id = resolve_dept_and_desig(
         db, department_id, designation_id, department, designation
@@ -396,6 +500,16 @@ async def create_employee(
         except ValueError:
             parsed_joining_date = get_ist_today()
 
+    if (role or "").strip().lower() in ("super_admin", "admin"):
+        parsed_mgr_id, parsed_hr_id = None, None
+    else:
+        parsed_mgr_id, mgr_err = validate_reporting_assignment(db, None, _parse_optional_int(reporting_manager_id), role)
+        if mgr_err:
+            raise HTTPException(status_code=400, detail=mgr_err)
+        parsed_hr_id, hr_err = validate_hr_assignment(db, None, _parse_optional_int(assigned_hr_id), role)
+        if hr_err:
+            raise HTTPException(status_code=400, detail=hr_err)
+
     # 1. Create Core Employee
     emp = Employee(
         name=name.strip(),
@@ -404,6 +518,8 @@ async def create_employee(
         company_email=clean_company,
         zone_id=zone_id,
         hr_zone_scope=hr_zone_scope or "all",
+        reporting_manager_id=parsed_mgr_id,
+        assigned_hr_id=parsed_hr_id,
         hashed_password=hashed_password,
         role=role,
         department_id=resolved_dept_id,
@@ -526,10 +642,8 @@ async def export_employees(
     if current_user.role != "super_admin":
         query = query.filter(Employee.role != "super_admin")
 
-    if current_user.role == "manager":
-        query = query.filter(Employee.department_id == current_user.department_id)
-    elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all") == "zone_only" and current_user.zone_id:
-        query = query.filter(Employee.zone_id == current_user.zone_id)
+    if current_user.role in ["manager", "hr", "hr_admin"]:
+        query = apply_subordinate_scope_filter(query, current_user, Employee)
 
     if q and q.strip():
         search_raw = q.strip()
@@ -606,16 +720,8 @@ async def search_employees_api(
         .filter(Employee.is_active == True, Employee.role != "super_admin")
     )
 
-    if current_user.role == "manager":
-        query = query.filter(
-            Employee.department_id == current_user.department_id,
-            Employee.role.notin_(["super_admin", "admin", "hr", "hr_admin"]),
-        )
-    elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all") == "zone_only" and current_user.zone_id:
-        query = query.filter(
-            Employee.zone_id == current_user.zone_id,
-            Employee.role.notin_(["super_admin", "admin"]),
-        )
+    if current_user.role in ["manager", "hr", "hr_admin"]:
+        query = apply_subordinate_scope_filter(query, current_user, Employee)
 
     if q and q.strip():
         search_raw = q.strip()
@@ -751,28 +857,51 @@ async def view_employee(
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
 
-    # Authorization Check:
-    # 1. Self access is permitted
-    # 2. Super Admin, Admin, and HR can view any employee record
-    # 3. Managers can only view subordinate employees/interns within their own department
-    if current_user.id != emp_id and current_user.role not in ["super_admin", "admin", "hr", "hr_admin"]:
-        if current_user.role == "manager":
-            if (
-                not current_user.department_id
-                or employee.department_id != current_user.department_id
-                or employee.role in ["super_admin", "admin", "hr", "hr_admin"]
-            ):
-                raise HTTPException(status_code=403, detail="Operation not permitted")
-        else:
-            raise HTTPException(status_code=403, detail="Operation not permitted")
+    if current_user.id != emp_id and not can_access_subordinate(current_user, employee):
+        raise HTTPException(status_code=403, detail="Operation not permitted")
 
-    # 1. Fetch payslips for this employee
-    payslips = (
-        db.query(Payslip)
-        .filter(Payslip.employee_id == emp_id)
-        .order_by(Payslip.year.desc(), Payslip.month.desc())
-        .all()
+    resolved_assigned_hr = resolve_assigned_hr(db, employee)
+    can_assign_team = (
+        current_user.role in ["super_admin", "admin", "hr", "hr_admin"]
+        and employee.role in ["manager", "hr", "hr_admin"]
     )
+    assigned_team_members = []
+    team_departments = []
+    team_zones = []
+    if can_assign_team:
+        if employee.role == "manager":
+            assigned_team_members = (
+                db.query(Employee)
+                .options(joinedload(Employee.department), joinedload(Employee.zone))
+                .filter(Employee.is_active == True, Employee.reporting_manager_id == employee.id)
+                .order_by(Employee.name.asc())
+                .all()
+            )
+        else:
+            assigned_team_members = (
+                db.query(Employee)
+                .options(joinedload(Employee.department), joinedload(Employee.zone))
+                .filter(Employee.is_active == True, Employee.assigned_hr_id == employee.id)
+                .order_by(Employee.name.asc())
+                .all()
+            )
+        team_departments = db.query(Department).order_by(Department.name.asc()).all()
+        team_zones = db.query(CompanyZone).filter(CompanyZone.is_active == True).order_by(CompanyZone.name.asc()).all()
+
+    can_view_sensitive = (
+        current_user.id == emp_id
+        or current_user.role in ["super_admin", "admin", "hr", "hr_admin"]
+    )
+
+    # 1. Fetch payslips for this employee (only for self or HR/Admin)
+    payslips = []
+    if can_view_sensitive:
+        payslips = (
+            db.query(Payslip)
+            .filter(Payslip.employee_id == emp_id)
+            .order_by(Payslip.year.desc(), Payslip.month.desc())
+            .all()
+        )
 
     # 2. Fetch and group attendance logs for this employee (only for non-super-admin workforce)
     attendance_data = []
@@ -851,13 +980,18 @@ async def view_employee(
                 "location_name": loc_name,
             })
         
-    # 3. Fetch Document & KYC checklist
-    from app.routers.documents import get_employee_document_checklist
-    doc_data = get_employee_document_checklist(employee, db)
+    # 3. Fetch Document & KYC checklist (only for self or HR/Admin)
+    if can_view_sensitive:
+        from app.routers.documents import get_employee_document_checklist
+        doc_data = get_employee_document_checklist(employee, db)
+    else:
+        doc_data = {"checklist": [], "unmapped_docs": [], "mandatory_verified": 0, "mandatory_total": 0, "compliance_percent": 0}
 
     # 4. Fetch Leave Entitlements, Quotas & History
     from app.routers.leaves import ensure_employee_leave_balances, auto_lapse_pending_requests
     from app.models.leave import LeaveApplication, WfhRequest
+    from app.models.letter import LetterTemplate, LetterDraft
+    from app.utils.permissions import can_manage_employee
     auto_lapse_pending_requests(db)
     current_year = get_ist_today().year
     employee_leave_balances = ensure_employee_leave_balances(db, emp_id, current_year)
@@ -874,6 +1008,33 @@ async def view_employee(
         .all()
     )
 
+    can_issue_letters = (
+        current_user.role in ["super_admin", "admin", "hr_admin", "hr"]
+        and can_manage_employee(current_user, employee)
+    )
+    letter_templates = []
+    letter_drafts = []
+    issued_letters = []
+    if can_issue_letters:
+        letter_templates = (
+            db.query(LetterTemplate)
+            .filter(LetterTemplate.is_active.is_(True))
+            .order_by(LetterTemplate.name.asc())
+            .all()
+        )
+        letter_drafts = (
+            db.query(LetterDraft)
+            .filter(LetterDraft.employee_id == emp_id, LetterDraft.status == "draft")
+            .order_by(LetterDraft.updated_at.desc())
+            .all()
+        )
+        issued_letters = (
+            db.query(LetterDraft)
+            .filter(LetterDraft.employee_id == emp_id, LetterDraft.status == "issued")
+            .order_by(LetterDraft.issued_at.desc())
+            .all()
+        )
+
     return templates.TemplateResponse(
         request=request,
         name="employees/view.html",
@@ -889,8 +1050,239 @@ async def view_employee(
             "employee_leaves": employee_leaves,
             "employee_wfh": employee_wfh,
             "current_year": current_year,
+            "resolved_assigned_hr": resolved_assigned_hr,
+            "can_view_sensitive": can_view_sensitive,
+            "can_assign_team": can_assign_team,
+            "assigned_team_members": assigned_team_members,
+            "team_departments": team_departments,
+            "team_zones": team_zones,
+            "can_issue_letters": can_issue_letters,
+            "letter_templates": letter_templates,
+            "letter_drafts": letter_drafts,
+            "issued_letters": issued_letters,
         },
     )
+
+
+@router.get("/{emp_id}/assignable-candidates")
+async def get_assignable_candidates_json(
+    emp_id: int,
+    q: Optional[str] = None,
+    department_id: Optional[str] = None,
+    zone_id: Optional[str] = None,
+    unassigned_only: bool = True,
+    page: int = 1,
+    limit: int = 20,
+    db: Session = Depends(get_db),
+    current_user: Employee = Depends(RoleChecker(["super_admin", "admin", "hr", "hr_admin"])),
+):
+    leader = db.query(Employee).filter(Employee.id == emp_id, Employee.is_active == True).first()
+    if not leader or leader.role not in ["manager", "hr", "hr_admin"]:
+        raise HTTPException(status_code=400, detail="Target user must be an active Manager or HR.")
+
+    page = max(1, page)
+    limit = min(50, max(5, limit))
+
+    if leader.role == "manager":
+        eligible_roles = [r for r, rk in ROLE_HIERARCHY.items() if rk < get_role_rank(leader.role)]
+        query = (
+            db.query(Employee)
+            .options(
+                joinedload(Employee.department),
+                joinedload(Employee.zone),
+                joinedload(Employee.reporting_manager),
+            )
+            .filter(
+                Employee.is_active == True,
+                Employee.id != leader.id,
+                Employee.role.in_(eligible_roles),
+                or_(Employee.reporting_manager_id.is_(None), Employee.reporting_manager_id != leader.id),
+            )
+        )
+        if unassigned_only:
+            query = query.filter(Employee.reporting_manager_id.is_(None))
+    else:
+        query = (
+            db.query(Employee)
+            .options(
+                joinedload(Employee.department),
+                joinedload(Employee.zone),
+                joinedload(Employee.assigned_hr),
+            )
+            .filter(
+                Employee.is_active == True,
+                Employee.id != leader.id,
+                Employee.role.in_(["manager", "employee", "intern"]),
+                or_(Employee.assigned_hr_id.is_(None), Employee.assigned_hr_id != leader.id),
+            )
+        )
+        if unassigned_only:
+            query = query.filter(Employee.assigned_hr_id.is_(None))
+
+    parsed_dept = _parse_optional_int(department_id)
+    if parsed_dept:
+        query = query.filter(Employee.department_id == parsed_dept)
+
+    parsed_zone = _parse_optional_int(zone_id)
+    if parsed_zone:
+        query = query.filter(Employee.zone_id == parsed_zone)
+
+    if q and q.strip():
+        search_raw = q.strip()
+        search_term = f"%{search_raw}%"
+        id_conds = []
+        last_seg = search_raw.rsplit("-", 1)[-1].strip() if "-" in search_raw else ""
+        if last_seg and last_seg.isdigit():
+            id_conds.append(Employee.id == int(last_seg))
+        digits_only = "".join(filter(str.isdigit, search_raw))
+        if digits_only:
+            try:
+                id_conds.append(Employee.id == int(digits_only))
+            except ValueError:
+                pass
+        query = query.filter(
+            (Employee.name.ilike(search_term))
+            | (Employee.email.ilike(search_term))
+            | (or_(*id_conds) if id_conds else False)
+        )
+
+    total = query.count()
+    rows = query.order_by(Employee.name.asc()).offset((page - 1) * limit).limit(limit).all()
+
+    items = []
+    for emp in rows:
+        owner = emp.reporting_manager if leader.role == "manager" else emp.assigned_hr
+        items.append({
+            "id": emp.id,
+            "name": emp.name,
+            "code": format_emp_code(emp),
+            "role": emp.role.replace("_", " ").title(),
+            "department": emp.department.name if emp.department else "",
+            "zone": emp.zone.name if emp.zone else "",
+            "current_owner_name": owner.name if owner else None,
+        })
+
+    return {
+        "items": items,
+        "total": total,
+        "page": page,
+        "has_next": (page * limit) < total,
+    }
+
+
+@router.post("/{emp_id}/assign-team")
+async def assign_team_members_to_leader(
+    emp_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: Employee = Depends(RoleChecker(["super_admin", "admin", "hr", "hr_admin"])),
+):
+    leader = db.query(Employee).filter(Employee.id == emp_id, Employee.is_active == True).first()
+    if not leader or leader.role not in ["manager", "hr", "hr_admin"]:
+        raise HTTPException(status_code=400, detail="Target user must be an active Manager or HR.")
+
+    form_data = await request.form()
+    raw_ids = form_data.getlist("member_ids")
+    member_ids = [int(x) for x in raw_ids if str(x).strip().isdigit()]
+    if not member_ids:
+        return RedirectResponse(url=f"/employees/{emp_id}/view?tab=team#team", status_code=302)
+
+    updated = 0
+    for mid in member_ids:
+        sub = db.query(Employee).filter(Employee.id == mid, Employee.is_active == True).first()
+        if not sub or sub.id == leader.id:
+            continue
+        if leader.role == "manager":
+            valid_mgr, err = validate_reporting_assignment(db, sub.id, leader.id, sub.role)
+            if not err and valid_mgr:
+                sub.reporting_manager_id = valid_mgr
+                updated += 1
+        else:
+            if get_role_rank(sub.role) < get_role_rank(leader.role):
+                sub.assigned_hr_id = leader.id
+                updated += 1
+
+    db.add(AuditLog(
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        action="ASSIGN_TEAM_MEMBERS",
+        entity="Employee",
+        entity_id=emp_id,
+        new_value=f"Assigned {updated} member(s) to {leader.name}",
+    ))
+    db.commit()
+    return RedirectResponse(url=f"/employees/{emp_id}/view#team", status_code=302)
+
+
+@router.post("/{emp_id}/unassign-member/{member_id}")
+async def unassign_team_member_from_leader(
+    emp_id: int,
+    member_id: int,
+    db: Session = Depends(get_db),
+    current_user: Employee = Depends(RoleChecker(["super_admin", "admin", "hr", "hr_admin"])),
+):
+    leader = db.query(Employee).filter(Employee.id == emp_id).first()
+    sub = db.query(Employee).filter(Employee.id == member_id).first()
+    if not leader or not sub:
+        raise HTTPException(status_code=404, detail="Employee not found")
+
+    if leader.role == "manager" and sub.reporting_manager_id == leader.id:
+        sub.reporting_manager_id = None
+    elif leader.role in ["hr", "hr_admin"] and sub.assigned_hr_id == leader.id:
+        sub.assigned_hr_id = None
+
+    db.add(AuditLog(
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        action="UNASSIGN_TEAM_MEMBER",
+        entity="Employee",
+        entity_id=member_id,
+        old_value=f"Unassigned from {leader.name}",
+    ))
+    db.commit()
+    return RedirectResponse(url=f"/employees/{emp_id}/view#team", status_code=302)
+
+
+@router.post("/{emp_id}/deactivate")
+async def deactivate_employee_route(
+    emp_id: int,
+    leaving_date: Optional[str] = Form(None),
+    db: Session = Depends(get_db),
+    current_user: Employee = Depends(allow_hr_admin),
+):
+    if current_user.id == emp_id:
+        raise HTTPException(status_code=403, detail="You cannot deactivate your own account.")
+    employee = db.query(Employee).filter(Employee.id == emp_id).first()
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    assert_can_manage_employee(current_user, employee, "deactivate")
+
+    parsed_leaving = get_ist_today()
+    if leaving_date and leaving_date.strip():
+        try:
+            parsed_leaving = datetime.date.fromisoformat(leaving_date.strip())
+        except ValueError:
+            pass
+
+    deactivate_employee_account(db, employee, current_user, leaving_date=parsed_leaving)
+    db.commit()
+    return RedirectResponse(url=f"/employees/{emp_id}/view", status_code=302)
+
+
+@router.post("/{emp_id}/reactivate")
+async def reactivate_employee_route(
+    emp_id: int,
+    db: Session = Depends(get_db),
+    current_user: Employee = Depends(allow_hr_admin),
+):
+    employee = db.query(Employee).filter(Employee.id == emp_id).first()
+    if not employee:
+        raise HTTPException(status_code=404, detail="Employee not found")
+    assert_can_manage_employee(current_user, employee, "reactivate")
+
+    reactivate_employee_account(db, employee, current_user)
+    db.commit()
+    return RedirectResponse(url=f"/employees/{emp_id}/view", status_code=302)
 
 
 @router.get("/{emp_id}/edit", response_class=HTMLResponse)
@@ -913,6 +1305,7 @@ async def edit_employee_form(
     departments = db.query(Department).all()
     designations = db.query(Designation).all()
     zones = db.query(CompanyZone).filter(CompanyZone.is_active == True).order_by(CompanyZone.name.asc()).all()
+    manager_options, hr_options = _get_assignment_options(db, employee.role, exclude_emp_id=emp_id)
     return templates.TemplateResponse(
         request=request,
         name="employees/create_or_edit.html",
@@ -922,6 +1315,8 @@ async def edit_employee_form(
             "departments": departments,
             "designations": designations,
             "zones": zones,
+            "manager_options": manager_options,
+            "hr_options": hr_options,
             "today": get_ist_today(),
         },
     )
@@ -937,6 +1332,8 @@ async def edit_employee(
     email: Optional[str] = Form(None),
     zone_id: Optional[int] = Form(None),
     hr_zone_scope: Optional[str] = Form("all"),
+    reporting_manager_id: Optional[str] = Form(None),
+    assigned_hr_id: Optional[str] = Form(None),
     role: str = Form(None),
     department_id: Optional[int] = Form(None),
     designation_id: Optional[int] = Form(None),
@@ -1038,6 +1435,26 @@ async def edit_employee(
         if clean_role and clean_role != employee.role:
             assert_can_assign_role(current_user, clean_role)
             employee.role = clean_role
+            if get_role_rank(clean_role) < get_role_rank(old_role):
+                clear_subordinate_assignments(db, employee.id)
+
+        if current_user.id != emp_id and current_user.role in ["super_admin", "admin", "hr", "hr_admin"]:
+            if (employee.role or "").strip().lower() in ("super_admin", "admin"):
+                employee.reporting_manager_id = None
+                employee.assigned_hr_id = None
+            else:
+                parsed_mgr_id, mgr_err = validate_reporting_assignment(
+                    db, emp_id, _parse_optional_int(reporting_manager_id), employee.role
+                )
+                if mgr_err:
+                    raise HTTPException(status_code=400, detail=mgr_err)
+                parsed_hr_id, hr_err = validate_hr_assignment(
+                    db, emp_id, _parse_optional_int(assigned_hr_id), employee.role
+                )
+                if hr_err:
+                    raise HTTPException(status_code=400, detail=hr_err)
+                employee.reporting_manager_id = parsed_mgr_id
+                employee.assigned_hr_id = parsed_hr_id
             
         resolved_dept_id, resolved_desig_id = resolve_dept_and_desig(
             db, department_id, designation_id, department, designation
@@ -1389,8 +1806,9 @@ async def admin_reset_password(
         return RedirectResponse(url=redirect_url, status_code=302)
 
     # Higher Authority Option B: Directly Set New Password & Email Employee
-    if len(new_password) < 6:
-        raise HTTPException(status_code=400, detail="New password must be at least 6 characters long.")
+    pw_err = validate_password_strength(new_password)
+    if pw_err:
+        raise HTTPException(status_code=400, detail=pw_err)
 
     employee.hashed_password = get_password_hash(new_password)
     employee.token_version = (employee.token_version or 1) + 1

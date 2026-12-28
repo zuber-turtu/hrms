@@ -107,11 +107,13 @@
     <div
         class="bg-white rounded-2xl border border-slate-200 p-1.5 sm:p-2 shadow-xs mb-6 overflow-x-auto no-scrollbar touch-scroll">
         <nav class="flex items-center space-x-1 sm:space-x-1.5 min-w-max">
+            {% if user.role in ['super_admin', 'admin'] %}
             <button type="button" onclick="switchSettingsTab('branding')" id="tab-btn-branding"
                 class="settings-tab-btn flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-teal-700 text-white shadow-xs transition-all cursor-pointer">
                 <i data-lucide="building" class="w-4 h-4 shrink-0"></i>
                 <span>Corporate Branding</span>
             </button>
+            {% endif %}
 
             <button type="button" onclick="switchSettingsTab('schedule')" id="tab-btn-schedule"
                 class="settings-tab-btn flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-all cursor-pointer">
@@ -119,6 +121,7 @@
                 <span>Work Shift & Lunch</span>
             </button>
 
+            {% if user.role in ['super_admin', 'admin'] %}
             <button type="button" onclick="switchSettingsTab('payroll')" id="tab-btn-payroll"
                 class="settings-tab-btn flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-all cursor-pointer">
                 <i data-lucide="coins" class="w-4 h-4 shrink-0"></i>
@@ -137,16 +140,17 @@
                 <span>Office Geofencing</span>
             </button>
 
-            <button type="button" onclick="switchSettingsTab('permissions')" id="tab-btn-permissions"
-                class="settings-tab-btn flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-all cursor-pointer">
-                <i data-lucide="lock" class="w-4 h-4 shrink-0"></i>
-                <span>Access & Permissions</span>
-            </button>
-
             <button type="button" onclick="switchSettingsTab('zones')" id="tab-btn-zones"
                 class="settings-tab-btn flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-all cursor-pointer">
                 <i data-lucide="globe" class="w-4 h-4 shrink-0"></i>
                 <span>Operating Zones</span>
+            </button>
+            {% endif %}
+
+            <button type="button" onclick="switchSettingsTab('holidays')" id="tab-btn-holidays"
+                class="settings-tab-btn flex items-center space-x-2 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-all cursor-pointer">
+                <i data-lucide="calendar-heart" class="w-4 h-4 shrink-0"></i>
+                <span>Public Holidays</span>
             </button>
         </nav>
     </div>
@@ -183,7 +187,7 @@
                     <div class="sm:col-span-2">
                         <label for="name"
                             class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Company
-                            Legal Name <span class="text-rose-500">*</span></label>
+                             Name <span class="text-rose-500">*</span></label>
                         <input type="text" name="name" id="name" value="{{ company.name }}" required
                             class="w-full text-xs sm:text-sm bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-slate-900 focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
                     </div>
@@ -511,6 +515,53 @@
                             <span class="text-[10px] text-slate-400 mt-1 block">Minimum active hours for half-day
                                 credit</span>
                         </div>
+                    </div>
+
+                    <!-- Weekly Off / Paid Weekend Policy -->
+                    {% set active_week_offs = (company.week_off_days if company and company.week_off_days is not none else '5,6').split(',') %}
+                    {% set active_week_off_sorted = active_week_offs | select | sort | join(',') %}
+                    <div class="mt-4 pt-3 border-t border-slate-100">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                            <label class="block text-xs font-semibold text-slate-700 uppercase tracking-wider">Weekly Off Days (Paid Weekends)</label>
+                            <div class="flex items-center space-x-2">
+                                <button type="button" id="weekOffPresetSatSun" onclick="setWeekOffPreset('5,6')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors {% if active_week_off_sorted == '5,6' %}bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100{% else %}bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200{% endif %}">Sat &amp; Sun</button>
+                                <button type="button" id="weekOffPresetSunOnly" onclick="setWeekOffPreset('6')" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors {% if active_week_off_sorted == '6' %}bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100{% else %}bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200{% endif %}">Sunday Only</button>
+                            </div>
+                        </div>
+                        <div class="flex flex-wrap gap-2">
+                            {% for idx, day_label in [('0', 'Mon'), ('1', 'Tue'), ('2', 'Wed'), ('3', 'Thu'), ('4', 'Fri'), ('5', 'Sat'), ('6', 'Sun')] %}
+                            <label class="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 cursor-pointer hover:border-teal-400">
+                                <input type="checkbox" name="week_off_days" value="{{ idx }}" onchange="syncWeekOffPresetButtons()" class="week-off-cb rounded text-teal-600 focus:ring-teal-500" {% if idx in active_week_offs %}checked{% endif %}>
+                                <span>{{ day_label }}</span>
+                            </label>
+                            {% endfor %}
+                        </div>
+                        <span class="text-[10px] text-slate-400 mt-1 block">Selected week-off days are highlighted on Attendance &amp; Leave calendars and paid automatically in Payroll. Click Save below to apply.</span>
+                        <script>
+                            function syncWeekOffPresetButtons() {
+                                const checked = Array.from(document.querySelectorAll('.week-off-cb'))
+                                    .filter(cb => cb.checked)
+                                    .map(cb => cb.value)
+                                    .sort()
+                                    .join(',');
+                                const satSunBtn = document.getElementById('weekOffPresetSatSun');
+                                const sunOnlyBtn = document.getElementById('weekOffPresetSunOnly');
+                                const activeCls = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100';
+                                const inactiveCls = 'px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200';
+                                if (satSunBtn) satSunBtn.className = checked === '5,6' ? activeCls : inactiveCls;
+                                if (sunOnlyBtn) sunOnlyBtn.className = checked === '6' ? activeCls : inactiveCls;
+                            }
+
+                            function setWeekOffPreset(preset) {
+                                const vals = preset.split(',');
+                                document.querySelectorAll('.week-off-cb').forEach(cb => {
+                                    cb.checked = vals.includes(cb.value);
+                                });
+                                syncWeekOffPresetButtons();
+                            }
+
+                            document.addEventListener('DOMContentLoaded', syncWeekOffPresetButtons);
+                        </script>
                     </div>
                 </div>
 
@@ -1353,306 +1404,6 @@
 
         </div>
 
-        <!-- ================= PANEL 6: DYNAMIC ACCESS & PERMISSIONS (RBAC) ================= -->
-        <div id="panel-permissions" class="settings-panel hidden space-y-6">
-            <!-- Card A: RBAC Matrix Form -->
-            <div class="bg-white rounded-2xl border border-slate-200 shadow-card p-5 sm:p-7">
-                <form action="/company/profile" method="POST" class="space-y-6">
-                    <input type="hidden" name="section" value="permissions">
-
-                    <div class="flex items-center justify-between pb-4 border-b border-slate-100">
-                        <div class="flex items-center space-x-3">
-                            <div
-                                class="w-9 h-9 rounded-xl bg-rose-50 text-rose-700 flex items-center justify-center border border-rose-200 shrink-0">
-                                <i data-lucide="shield-alert" class="w-5 h-5"></i>
-                            </div>
-                            <div>
-                                <h3 class="text-sm sm:text-base font-bold font-heading text-slate-900">Dynamic
-                                    Role-Based Access Control (RBAC)</h3>
-                                <p class="text-xs text-slate-500">Configure granular module permissions and
-                                    operational rights for each system role</p>
-                            </div>
-                        </div>
-                        <span
-                            class="px-2.5 py-1 rounded-md text-xs font-semibold bg-rose-50 text-rose-700 border border-rose-200">
-                            RBAC Matrix
-                        </span>
-                    </div>
-
-                    <!-- Enterprise Notice -->
-                    <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-start space-x-3">
-                        <i data-lucide="info" class="w-4 h-4 text-teal-700 mt-0.5 shrink-0"></i>
-                        <div class="text-xs text-slate-600 leading-relaxed">
-                            <strong class="text-slate-800 font-semibold">Master Admin Access:</strong> The <code
-                                class="px-1.5 py-0.5 rounded bg-slate-200 text-slate-800 font-mono text-[11px]">Super Admin</code>
-                            role inherently retains unconstrained master privileges across all capabilities. Check
-                            or uncheck modules below to customize access for HR Admins, Managers, Employees, and
-                            Interns.
-                        </div>
-                    </div>
-
-                    <!-- Dynamic Permissions Matrix Table -->
-                    <div class="overflow-x-auto border border-slate-200 rounded-xl">
-                        <table class="w-full text-left border-collapse">
-                            <thead>
-                                <tr
-                                    class="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                                    <th class="py-3 px-4 min-w-[200px]">System Capability & Module</th>
-                                    <th class="py-3 px-2 text-center w-24 text-purple-900 bg-purple-50/50">Super
-                                        Admin</th>
-                                    <th class="py-3 px-2 text-center w-20 text-indigo-900">Admin</th>
-                                    <th class="py-3 px-2 text-center w-20 text-teal-900">HR</th>
-                                    <th class="py-3 px-2 text-center w-20 text-blue-900">Manager</th>
-                                    <th class="py-3 px-2 text-center w-20 text-slate-900">Employee</th>
-                                    <th class="py-3 px-2 text-center w-20 text-amber-900">Intern</th>
-                                </tr>
-                            </thead>
-                            <tbody class="divide-y divide-slate-100 text-xs">
-                                {% for perm in available_permissions %}
-                                <tr class="hover:bg-teal-50/20 transition-colors">
-                                    <td class="py-3 px-4">
-                                        <div class="flex items-center space-x-2">
-                                            <span
-                                                class="px-1.5 py-0.5 rounded text-[10px] font-bold font-mono uppercase bg-slate-100 text-slate-700 border border-slate-200">
-                                                {{ perm.category }}
-                                            </span>
-                                            <span class="font-bold text-slate-900">{{ perm.name }}</span>
-                                        </div>
-                                        <p class="text-[11px] text-slate-500 mt-0.5">{{ perm.description }}</p>
-                                    </td>
-
-                                    <!-- Super Admin (Permanent Master - Locked) -->
-                                    <td class="py-3 px-2 text-center bg-purple-50/30">
-                                        <div class="inline-flex items-center justify-center">
-                                            <input type="checkbox" checked disabled
-                                                class="rounded text-purple-600 focus:ring-purple-500 opacity-70 cursor-not-allowed h-4 w-4">
-                                        </div>
-                                    </td>
-
-                                    <!-- Admin -->
-                                    <td class="py-3 px-2 text-center">
-                                        <label class="inline-flex items-center justify-center cursor-pointer p-1">
-                                            <input type="checkbox" name="perm_admin_{{ perm.key }}" value="true" {% if
-                                                permissions_matrix['admin'].get(perm.key) %}checked{% endif %}
-                                                class="rounded text-indigo-600 focus:ring-indigo-500 h-4 w-4">
-                                        </label>
-                                    </td>
-
-                                    <!-- HR -->
-                                    <td class="py-3 px-2 text-center">
-                                        <label class="inline-flex items-center justify-center cursor-pointer p-1">
-                                            <input type="checkbox" name="perm_hr_{{ perm.key }}" value="true" {% if
-                                                permissions_matrix['hr'].get(perm.key) or
-                                                permissions_matrix['hr_admin'].get(perm.key) %}checked{% endif %}
-                                                class="rounded text-teal-600 focus:ring-teal-500 h-4 w-4">
-                                        </label>
-                                    </td>
-
-                                    <!-- Manager -->
-                                    <td class="py-3 px-2 text-center">
-                                        <label class="inline-flex items-center justify-center cursor-pointer p-1">
-                                            <input type="checkbox" name="perm_manager_{{ perm.key }}" value="true" {% if
-                                                permissions_matrix['manager'].get(perm.key) %}checked{% endif %}
-                                                class="rounded text-blue-600 focus:ring-blue-500 h-4 w-4">
-                                        </label>
-                                    </td>
-
-                                    <!-- Employee -->
-                                    <td class="py-3 px-2 text-center">
-                                        <label class="inline-flex items-center justify-center cursor-pointer p-1">
-                                            <input type="checkbox" name="perm_employee_{{ perm.key }}" value="true" {%
-                                                if permissions_matrix['employee'].get(perm.key) %}checked{% endif %}
-                                                class="rounded text-slate-700 focus:ring-slate-500 h-4 w-4">
-                                        </label>
-                                    </td>
-
-                                    <!-- Intern -->
-                                    <td class="py-3 px-2 text-center">
-                                        <label class="inline-flex items-center justify-center cursor-pointer p-1">
-                                            <input type="checkbox" name="perm_intern_{{ perm.key }}" value="true" {% if
-                                                permissions_matrix['intern'].get(perm.key) %}checked{% endif %}
-                                                class="rounded text-amber-600 focus:ring-amber-500 h-4 w-4">
-                                        </label>
-                                    </td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-
-                    <div class="flex items-center justify-between pt-4 border-t border-slate-100">
-                        <span class="text-xs text-slate-400">Permissions take effect immediately for all active user
-                            sessions</span>
-                        <button type="submit"
-                            class="px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-rose-700 hover:bg-rose-800 shadow-sm transition-all active:scale-95 flex items-center">
-                            <i data-lucide="check" class="w-4 h-4 mr-1.5"></i> Save Access Matrix
-                        </button>
-                    </div>
-                </form>
-            </div>
-
-            <!-- Card B: Staff Role Assignment Table -->
-            <div class="bg-white rounded-2xl border border-slate-200 shadow-card p-5 sm:p-7">
-                <div
-                    class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5 pb-4 border-b border-slate-100">
-                    <div class="flex items-center space-x-3">
-                        <div
-                            class="w-9 h-9 rounded-xl bg-teal-50 text-teal-700 flex items-center justify-center border border-teal-200 shrink-0">
-                            <i data-lucide="users" class="w-5 h-5"></i>
-                        </div>
-                        <div>
-                            <div class="flex items-center space-x-2">
-                                <h3 class="text-sm sm:text-base font-bold font-heading text-slate-900">Staff Role
-                                    Assignment Hub</h3>
-                                <span id="role-assign-count"
-                                    class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200">
-                                    {{ employees|length }} staff
-                                </span>
-                            </div>
-                            <p class="text-xs text-slate-500">Dynamically promote, reassign, or revoke user access
-                                levels across your organization</p>
-                        </div>
-                    </div>
-
-                    <!-- Multi-Facet Filter Toolbar -->
-                    <div
-                        class="w-full lg:w-auto flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2">
-                        <!-- Search Filter Input -->
-                        <div class="relative flex-1 sm:w-56 min-w-0">
-                            <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5"></i>
-                            <input type="text" id="role-assign-search" onkeyup="filterRoleAssignTable()"
-                                placeholder="Search name, email, ID..."
-                                class="w-full text-xs bg-slate-50 border border-slate-200 rounded-lg pl-8 pr-3 py-2 text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
-                        </div>
-
-                        <!-- Filter by Role Dropdown -->
-                        <div class="w-full sm:w-48">
-                            <select id="role-assign-filter-role" onchange="filterRoleAssignTable()"
-                                data-custom-select="true" class="custom-select w-full">
-                                <option value="all">All Roles</option>
-                                <option value="super_admin">Super Admin</option>
-                                <option value="admin">Admin</option>
-                                <option value="hr">HR</option>
-                                <option value="manager">Manager</option>
-                                <option value="employee">Employee</option>
-                                <option value="intern">Intern</option>
-                            </select>
-                        </div>
-
-                        <!-- Filter by Department Dropdown -->
-                        <div class="w-full sm:w-48">
-                            <select id="role-assign-filter-dept" onchange="filterRoleAssignTable()"
-                                data-custom-select="true" class="custom-select w-full">
-                                <option value="all">All Departments</option>
-                                {% for d in departments %}
-                                <option value="{{ d|lower }}">{{ d }}</option>
-                                {% endfor %}
-                            </select>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Staff Table -->
-                <div class="overflow-x-auto border border-slate-200 rounded-xl mt-4">
-                    <table class="w-full text-left border-collapse" id="role-assign-table" data-paginate="true"
-                        data-page-size="15" data-entity-label="staff members">
-                        <thead>
-                            <tr
-                                class="bg-slate-50/80 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                                <th class="py-3 px-4">Employee</th>
-                                <th class="py-3 px-3">Department & Designation</th>
-                                <th class="py-3 px-3">Current System Role</th>
-                                <th class="py-3 px-4 text-right">Assign Dynamic Role</th>
-                            </tr>
-                        </thead>
-                        <tbody class="divide-y divide-slate-100 text-xs">
-                            {% for emp in employees %}
-                            {% set emp_dept_name = emp.department.name if (emp.department and emp.department.name)
-                            else (emp.department or '') %}
-                            {% set emp_desig_name = emp.designation.name if (emp.designation and
-                            emp.designation.name) else (emp.designation or '') %}
-                            <tr class="hover:bg-slate-50/60 transition-colors role-assign-row"
-                                id="role-row-{{ emp.id }}" data-name="{{ emp.name|lower }}"
-                                data-dept="{{ emp_dept_name|lower }}" data-role="{{ emp.role }}"
-                                data-email="{{ emp.email|lower }}">
-                                <td class="py-3 px-4">
-                                    <div class="flex items-center space-x-2.5">
-                                        <div
-                                            class="w-8 h-8 rounded-full bg-slate-100 text-slate-700 font-bold flex items-center justify-center text-xs border border-slate-200 shrink-0">
-                                            {{ emp.name[:2]|upper }}
-                                        </div>
-                                        <div>
-                                            <div class="font-bold text-slate-900">{{ emp.name }}</div>
-                                            <div class="text-[11px] text-slate-400">{{ emp.email }} &bull; <span
-                                                    class="font-mono text-slate-500">{{ format_emp_code(emp,
-                                                    company) }}</span></div>
-                                        </div>
-                                    </div>
-                                </td>
-                                <td class="py-3 px-3">
-                                    <div class="text-slate-800 font-semibold">{{ emp_dept_name or 'Unassigned' }}
-                                    </div>
-                                    <div class="text-[11px] text-slate-400">{{ emp_desig_name or 'Staff' }}</div>
-                                </td>
-                                <td class="py-3 px-3">
-                                    {% if emp.role == 'super_admin' %}
-                                    <span
-                                        class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-purple-50 text-purple-700 border border-purple-200">Super
-                                        Admin</span>
-                                    {% elif emp.role == 'admin' %}
-                                    <span
-                                        class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">Admin</span>
-                                    {% elif emp.role == 'hr_admin' %}
-                                    <span
-                                        class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">HR
-                                        Admin</span>
-                                    {% elif emp.role == 'hr' %}
-                                    <span
-                                        class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-teal-50 text-teal-700 border border-teal-200">HR</span>
-                                    {% elif emp.role == 'manager' %}
-                                    <span
-                                        class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-blue-50 text-blue-700 border border-blue-200">Manager</span>
-                                    {% elif emp.role == 'intern' %}
-                                    <span
-                                        class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">Intern</span>
-                                    {% else %}
-                                    <span
-                                        class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">Employee</span>
-                                    {% endif %}
-                                </td>
-                                <td class="py-3 px-4 text-right">
-                                    {% if can_manage_employee(user, emp) and user.id != emp.id %}
-                                    <form action="/company/assign-role" method="POST" hx-post="/company/assign-role"
-                                        hx-target="#role-row-{{ emp.id }}" hx-swap="outerHTML"
-                                        class="inline-flex items-center justify-end">
-                                        <input type="hidden" name="employee_id" value="{{ emp.id }}">
-                                        <select name="role" onchange="this.form.requestSubmit()"
-                                            data-custom-select="true" class="custom-select min-w-[130px]">
-                                            {% for r_code, r_label in [('intern', 'Intern'), ('employee', 'Employee'),
-                                            ('manager', 'Manager'), ('hr', 'HR'), ('hr_admin', 'HR Admin'), ('admin',
-                                            'Admin'), ('super_admin', 'Super Admin')] %}
-                                            {% if can_assign_role(user, r_code) or emp.role == r_code %}
-                                            <option value="{{ r_code }}" {% if emp.role==r_code %}selected{% endif %}>{{
-                                                r_label }}</option>
-                                            {% endif %}
-                                            {% endfor %}
-                                        </select>
-                                    </form>
-                                    {% else %}
-                                    <span
-                                        class="inline-flex items-center text-xs text-slate-400 font-medium px-2 py-1 bg-slate-50 border border-slate-200 rounded-md">
-                                        <i data-lucide="lock" class="w-3 h-3 mr-1 text-slate-400"></i> Locked
-                                    </span>
-                                    {% endif %}
-                                </td>
-                            </tr>
-                            {% endfor %}
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-
         <!-- ================= PANEL 7: OPERATING ZONES ================= -->
         {% set is_admin = user.role in ['super_admin', 'admin'] %}
         <div id="panel-zones"
@@ -1979,6 +1730,93 @@
                 </div>
             </div>
 
+        </div>
+
+        <!-- ================= PANEL 8: PUBLIC HOLIDAYS ================= -->
+        <div id="panel-holidays"
+            class="settings-panel hidden bg-white rounded-2xl border border-slate-200 shadow-card p-5 sm:p-7 space-y-6">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+                <div>
+                    <h3 class="text-base font-bold font-heading text-slate-900">Public &amp; Company Holidays</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Configured holidays display as <span class="font-bold text-indigo-700">HOL</span> on attendance calendars and are excluded from absent counts.</p>
+                </div>
+                <span class="inline-flex items-center px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-bold">
+                    {{ holidays|length if holidays else 0 }} Configured
+                </span>
+            </div>
+
+            <form action="/company/holidays/add" method="POST" class="bg-slate-50/80 border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                <div class="sm:col-span-4">
+                    <label for="holiday_name" class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">Holiday Name <span class="text-rose-500">*</span></label>
+                    <input type="text" name="name" id="holiday_name" required placeholder="e.g. Republic Day"
+                        class="w-full text-xs sm:text-sm bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600">
+                </div>
+                <div class="sm:col-span-3">
+                    <label for="holiday_date" class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">Date <span class="text-rose-500">*</span></label>
+                    <input type="date" name="holiday_date" id="holiday_date" required
+                        class="w-full text-xs sm:text-sm bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600">
+                </div>
+                <div class="sm:col-span-3">
+                    <label for="holiday_zone_id" class="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">Zone Scope</label>
+                    <select name="zone_id" id="holiday_zone_id" data-custom-select="true" class="custom-select w-full">
+                        <option value="">All Zones (Company-Wide)</option>
+                        {% for z in zones or [] %}
+                        <option value="{{ z.id }}">{{ z.name }} ({{ z.code }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="sm:col-span-2">
+                    <button type="submit"
+                        class="w-full inline-flex items-center justify-center px-4 py-2 rounded-lg text-xs font-bold text-white bg-teal-700 hover:bg-teal-800 shadow-xs transition-colors cursor-pointer">
+                        <i data-lucide="plus" class="w-4 h-4 mr-1"></i> Add Holiday
+                    </button>
+                </div>
+            </form>
+
+            <div class="border border-slate-200 rounded-xl overflow-hidden">
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-slate-200 text-xs">
+                        <thead class="bg-slate-50">
+                            <tr>
+                                <th class="py-2.5 px-4 text-left font-bold text-slate-500 uppercase tracking-wider">Date</th>
+                                <th class="py-2.5 px-4 text-left font-bold text-slate-500 uppercase tracking-wider">Holiday Name</th>
+                                <th class="py-2.5 px-4 text-left font-bold text-slate-500 uppercase tracking-wider">Zone Scope</th>
+                                <th class="py-2.5 px-4 text-right font-bold text-slate-500 uppercase tracking-wider">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100 bg-white">
+                            {% if holidays %}
+                            {% for hol in holidays %}
+                            <tr class="hover:bg-slate-50/70 transition-colors">
+                                <td class="py-3 px-4 font-mono font-bold text-slate-800 whitespace-nowrap">{{ hol.date.strftime('%d %b %Y') }}</td>
+                                <td class="py-3 px-4 font-semibold text-slate-900">{{ hol.name }}</td>
+                                <td class="py-3 px-4">
+                                    {% if hol.zone %}
+                                    <span class="px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-200 text-[11px] font-semibold">{{ hol.zone.name }} ({{ hol.zone.code }})</span>
+                                    {% else %}
+                                    <span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-semibold">All Zones</span>
+                                    {% endif %}
+                                </td>
+                                <td class="py-3 px-4 text-right">
+                                    <form action="/company/holidays/{{ hol.id }}/delete" method="POST" class="inline" onsubmit="return confirm('Delete holiday {{ hol.name }}?')">
+                                        <button type="submit" class="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-colors cursor-pointer">
+                                            <i data-lucide="trash-2" class="w-3.5 h-3.5 mr-1"></i> Delete
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                            {% else %}
+                            <tr>
+                                <td colspan="4" class="py-8 text-center text-slate-500 text-xs">
+                                    No public holidays configured yet. Add one above to display <span class="font-bold text-indigo-700">HOL</span> on attendance calendars.
+                                </td>
+                            </tr>
+                            {% endif %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
 
     </div>
@@ -3020,8 +2858,9 @@
 
     // Tab Switching Logic with URL Synchronization & Map Trigger
     function switchSettingsTab(tabName) {
-        if (!tabName || tabName === 'general' || tabName === 'emp-id') {
-            tabName = 'branding';
+        const defaultTab = document.getElementById('tab-btn-branding') ? 'branding' : 'schedule';
+        if (!tabName || tabName === 'general' || tabName === 'emp-id' || !document.getElementById('tab-btn-' + tabName)) {
+            tabName = defaultTab;
         }
 
         // Hide 100% of panels
@@ -3312,7 +3151,8 @@
         const urlParams = new URLSearchParams(window.location.search);
         const queryTab = urlParams.get('tab');
         const hashTab = window.location.hash.replace('#', '');
-        const targetTab = queryTab || hashTab || 'branding';
+        const defaultTab = document.getElementById('tab-btn-branding') ? 'branding' : 'schedule';
+        const targetTab = queryTab || hashTab || defaultTab;
         switchSettingsTab(targetTab);
         updateEmpIdLivePreview();
 

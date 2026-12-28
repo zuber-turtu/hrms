@@ -111,12 +111,14 @@
 
                         <!-- Actions -->
                         <td class="px-5 py-3.5 whitespace-nowrap text-right font-medium">
-                            {% if l.status in ['pending', 'approved'] %}
+                            {% if l.status in ['pending', 'approved'] and l.start_date >= today %}
                             <form method="POST" action="/leaves/{{ l.id }}/cancel" onsubmit="return confirm('Are you sure you want to cancel this leave application?');" class="inline">
                                 <button type="submit" class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-bold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 transition-all active:scale-95 cursor-pointer shadow-2xs">
                                     <i data-lucide="x" class="w-3 h-3 mr-1"></i> Cancel
                                 </button>
                             </form>
+                            {% elif l.status == 'approved' and l.start_date < today %}
+                            <span class="text-slate-400 text-[11px]" title="Past approved leaves can only be revoked by your Manager or HR">—</span>
                             {% else %}
                             <span class="text-slate-400 font-mono text-xs">—</span>
                             {% endif %}
@@ -146,7 +148,7 @@
         {% set page_data = my_leaves_page %}
         {% set target_id = "#myLeavesTableContainer" %}
         {% set url_path = "/leaves" %}
-        {% set include_inputs = "#leaves-search, #leaves-status-filter, input[name='tab']" %}
+        {% set include_inputs = "#leaves-search, #leaves-status-filter, #leaves-date-filter, #leaves-month-filter, #leaves-year-filter, input[name='tab']" %}
         {% set entity_label = "leave applications" %}
         {% include "partials/_pagination.html" %}
     {% endif %}

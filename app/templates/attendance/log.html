@@ -5,41 +5,87 @@
 {% block content %}
 <div class="space-y-5">
 
-    <!-- Top Action Bar & Standard Schedule Ribbon -->
+    <!-- Header: Title and Global Action Buttons -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
             <div class="flex items-center space-x-2.5">
-                <h2 class="text-lg sm:text-xl font-bold font-heading text-slate-900 tracking-tight">Time & Attendance Ledger</h2>
-                <span class="px-2 py-0.5 rounded-md text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200" id="log-count-badge">
-                    {{ page_data.total_records }}
-                </span>
+                <h2 class="text-xl sm:text-2xl font-bold font-heading text-slate-900 tracking-tight">Time & Attendance Ledger</h2>
+                
             </div>
+            <p class="text-xs text-slate-500 mt-1 font-medium">Workforce shift sessions, punch timestamps & regularization records</p>
         </div>
 
+        <!-- Global Export Actions -->
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+            {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
+            <button type="button" id="manualEntryBtn" onclick="openManualAttendanceModal()" class="{% if selected_scope != 'team' %}hidden {% endif %}inline-flex items-center px-3.5 py-2 border border-transparent rounded-xl text-xs font-bold text-white bg-[#008080] hover:bg-[#006666] active:scale-95 transition-all shadow-xs cursor-pointer" title="Create manual attendance record for missed punch">
+                <i data-lucide="plus-circle" class="w-4 h-4 mr-1.5"></i>
+                <span>Manual Entry</span>
+            </button>
+            {% endif %}
+            <button type="button" id="myCalendarBtn" onclick="openAttendanceCalendarModal()" class="{% if selected_scope != 'my' %}hidden {% endif %}inline-flex items-center px-3.5 py-2 border border-teal-200 rounded-xl text-xs font-semibold text-teal-800 bg-teal-50/70 hover:bg-teal-100 active:scale-95 transition-all shadow-xs cursor-pointer" title="View interactive monthly attendance calendar">
+                <i data-lucide="calendar-days" class="w-4 h-4 mr-1.5 text-teal-700"></i>
+                <span>Calendar</span>
+            </button>
+            <button type="button" onclick="exportAttendanceLogs()" class="inline-flex items-center px-3.5 py-2 border border-slate-300 rounded-xl text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 active:scale-95 transition-all shadow-xs cursor-pointer hover:border-slate-400" title="Export current attendance view as Excel spreadsheet">
+                <i data-lucide="file-spreadsheet" class="w-4 h-4 mr-1.5 text-emerald-600"></i>
+                <span>Export Excel</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- View Mode Toolbar & Company Schedule Policy -->
+    <div class="bg-white p-3 rounded-2xl border border-slate-200 shadow-card flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <!-- Left: Segmented Scope Switcher -->
+        <div class="flex items-center space-x-2">
+            {% if is_higher_role and user.role not in ['super_admin', 'admin'] %}
+            <div class="inline-flex p-1 bg-slate-100 border border-slate-200/90 rounded-xl shadow-2xs">
+                <input type="hidden" id="scopeFilter" name="scope" value="{{ selected_scope }}">
+                <button type="button"
+                    id="scopeBtnTeam"
+                    data-scope="team"
+                    onclick="setScope('team')"
+                    class="scope-toggle-btn px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-2 {% if selected_scope == 'team' %}bg-white text-teal-900 shadow-xs border border-slate-200/80{% else %}text-slate-600 hover:text-slate-900{% endif %}">
+                    <i data-lucide="users" class="w-3.5 h-3.5 {% if selected_scope == 'team' %}text-teal-600{% else %}text-slate-400{% endif %}"></i>
+                    <span>Team Attendance</span>
+                </button>
+                <button type="button"
+                    id="scopeBtnMy"
+                    data-scope="my"
+                    onclick="setScope('my')"
+                    class="scope-toggle-btn px-4 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-2 {% if selected_scope == 'my' %}bg-white text-teal-900 shadow-xs border border-slate-200/80{% else %}text-slate-600 hover:text-slate-900{% endif %}">
+                    <i data-lucide="user" class="w-3.5 h-3.5 {% if selected_scope == 'my' %}text-teal-600{% else %}text-slate-400{% endif %}"></i>
+                    <span>My Attendance</span>
+                </button>
+            </div>
+            {% elif user.role in ['super_admin', 'admin'] %}
+            <input type="hidden" id="scopeFilter" name="scope" value="team">
+            <div class="inline-flex items-center space-x-2 px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs font-bold shadow-2xs">
+                <i data-lucide="users" class="w-3.5 h-3.5 text-teal-600"></i>
+                <span>Team Attendance Oversight</span>
+            </div>
+            {% else %}
+            <input type="hidden" id="scopeFilter" name="scope" value="my">
+            <div class="inline-flex items-center space-x-2 px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs font-bold shadow-2xs">
+                <i data-lucide="user" class="w-3.5 h-3.5 text-teal-600"></i>
+                <span>Attendance Records</span>
+            </div>
+            {% endif %}
+        </div>
+
+        <!-- Right: Schedule Policy Badges -->
         {% set comp = company or get_company() %}
         <div class="flex items-center flex-wrap gap-2 text-xs">
-            <div class="inline-flex items-center space-x-2 bg-slate-50 border border-slate-200/80 rounded-lg px-3 py-1.5 shadow-2xs">
+            <div class="inline-flex items-center space-x-2 bg-slate-50 border border-slate-200/90 rounded-xl px-3 py-1.5 shadow-2xs">
                 <i data-lucide="clock" class="w-3.5 h-3.5 text-teal-600"></i>
                 <span class="text-slate-500 font-medium">Standard Shift:</span>
                 <span class="font-bold font-mono text-slate-800">{{ comp.standard_hours_per_day or 8.0 }}h</span>
             </div>
-            <div class="inline-flex items-center space-x-2 bg-amber-50/70 border border-amber-200/80 rounded-lg px-3 py-1.5 shadow-2xs">
+            <div class="inline-flex items-center space-x-2 bg-amber-50/70 border border-amber-200/90 rounded-xl px-3 py-1.5 shadow-2xs">
                 <i data-lucide="coffee" class="w-3.5 h-3.5 text-amber-600"></i>
                 <span class="text-amber-800 font-medium">Lunch Break:</span>
                 <span class="font-bold font-mono text-amber-900">{{ comp.lunch_start_time or '13:00' }} – {{ comp.lunch_end_time or '14:00' }} ({{ comp.lunch_break_hours or 1.0 }}h)</span>
             </div>
-
-            <button type="button" onclick="exportAttendanceLogs()" class="inline-flex items-center px-3 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 active:scale-95 transition-all shadow-xs cursor-pointer" title="Export current attendance view as Excel spreadsheet">
-                <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5 mr-1.5 text-emerald-600"></i>
-                <span>Export Excel</span>
-            </button>
-
-            {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
-            <a href="/attendance/export-monthly-matrix" class="inline-flex items-center px-3 py-1.5 border border-teal-300 rounded-lg text-xs font-bold text-teal-800 bg-teal-50 hover:bg-teal-100 active:scale-95 transition-all shadow-xs cursor-pointer" title="Download Full 31-Day Attendance Matrix Spreadsheet">
-                <i data-lucide="calendar-range" class="w-3.5 h-3.5 mr-1.5 text-teal-700"></i>
-                <span>31-Day Matrix</span>
-            </a>
-            {% endif %}
         </div>
     </div>
 
@@ -48,7 +94,7 @@
         <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-card flex items-center justify-between">
             <div>
                 <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Recorded Days</p>
-                <h4 class="text-xl sm:text-2xl font-bold font-mono text-slate-900 mt-1">{{ page_data.total_records }}</h4>
+                <h4 id="attRecordedDaysCount" class="text-xl sm:text-2xl font-bold font-mono text-slate-900 mt-1">{{ page_data.total_records }}</h4>
                 <div class="flex items-center text-[11px] font-medium text-slate-500 mt-0.5">
                     <i data-lucide="calendar" class="w-3 h-3 mr-1 text-slate-400"></i> Total Sessions
                 </div>
@@ -61,8 +107,8 @@
         <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-card flex items-center justify-between">
             <div>
                 <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Verified Punches</p>
-                <h4 class="text-xl sm:text-2xl font-bold font-mono text-emerald-700 mt-1">
-                    {{ logs | selectattr("is_missed", "equalto", False) | selectattr("is_overridden", "equalto", False) | list | length }}
+                <h4 id="attVerifiedPunchesCount" class="text-xl sm:text-2xl font-bold font-mono text-emerald-700 mt-1">
+                    {{ verified_count }}
                 </h4>
                 <div class="flex items-center text-[11px] font-medium text-emerald-700 mt-0.5">
                     <i data-lucide="check-circle" class="w-3 h-3 mr-1 text-emerald-600"></i> Standard Time
@@ -76,8 +122,8 @@
         <div class="bg-white rounded-xl p-4 border border-slate-200 shadow-card flex items-center justify-between">
             <div>
                 <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Exceptions / Overridden</p>
-                <h4 class="text-xl sm:text-2xl font-bold font-mono text-amber-700 mt-1">
-                    {{ logs | selectattr("is_missed", "equalto", True) | list | length + logs | selectattr("is_overridden", "equalto", True) | list | length }}
+                <h4 id="attExceptionsCount" class="text-xl sm:text-2xl font-bold font-mono text-amber-700 mt-1">
+                    {{ exception_count }}
                 </h4>
                 <div class="flex items-center text-[11px] font-medium text-amber-700 mt-0.5">
                     <i data-lucide="alert-triangle" class="w-3 h-3 mr-1 text-amber-600"></i> Adjusted / Incomplete
@@ -90,9 +136,9 @@
     </div>
 
     <!-- Search & Filter Controls -->
-    <div class="bg-white rounded-xl p-3 sm:p-4 border border-slate-200 shadow-card flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+    <div class="bg-white rounded-xl p-3 border border-slate-200 shadow-card flex flex-wrap lg:flex-nowrap gap-2 items-center justify-between">
         <!-- Search Input -->
-        <div class="relative flex-1 min-w-[240px]">
+        <div class="relative flex-1 min-w-[160px]">
             <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
                 <i data-lucide="search" class="w-4 h-4"></i>
             </div>
@@ -100,7 +146,7 @@
                 hx-get="/attendance"
                 hx-trigger="keyup changed delay:450ms, search"
                 hx-target="#attendanceTableContainer"
-                hx-include="#statusFilter, #dateFilter"
+                hx-include="#statusFilter, #dateFilter, #monthFilter, #yearFilter, #scopeFilter, #roleFilter"
                 hx-push-url="true"
                 hx-indicator="#att-search-spinner"
                 placeholder="Search employee, designation, notes..."
@@ -110,50 +156,54 @@
             </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2.5 sm:gap-3">
+        <div class="flex flex-wrap lg:flex-nowrap items-center gap-2 shrink-0">
+            {% if not (is_higher_role and user.role in ['super_admin', 'admin', 'hr', 'hr_admin']) and user.role in ['super_admin', 'admin'] %}
+            <input type="hidden" id="scopeFilter" name="scope" value="team">
+            <div class="inline-flex items-center space-x-2 px-3 py-1.5 rounded-xl bg-teal-50 border border-teal-200 text-teal-800 text-xs font-bold shadow-2xs">
+                <i data-lucide="users" class="w-3.5 h-3.5 text-teal-600"></i>
+                <span>Team Attendance Oversight</span>
+            </div>
+            {% endif %}
+
             <!-- Calendar Date Picker -->
             <div class="flex items-center space-x-2 bg-white border border-slate-300 rounded-xl px-3 py-1.5 shadow-2xs">
                 <label for="dateFilter" class="text-[11px] font-bold text-slate-600 uppercase tracking-wider shrink-0 flex items-center space-x-1">
                     <i data-lucide="calendar" class="w-3.5 h-3.5 text-teal-600"></i>
                     <span>Date:</span>
                 </label>
-                <div class="relative flex items-center">
-                    <input type="date" id="dateFilter" name="date" value="{{ selected_date }}"
-                        hx-get="/attendance"
-                        hx-trigger="change"
-                        hx-target="#attendanceTableContainer"
-                        hx-include="#attendanceSearch, #statusFilter"
-                        hx-push-url="true"
-                        onchange="toggleDateClearBtn(this.value)"
-                        class="py-0.5 px-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 font-mono font-semibold focus:outline-none focus:border-teal-600">
-                    <button type="button" id="clearDateBtn" onclick="clearDateFilter()" title="Clear date selection" class="{% if not selected_date %}hidden{% endif %} ml-1.5 p-1 text-slate-400 hover:text-rose-600 rounded hover:bg-rose-50 transition-colors">
-                        <i data-lucide="x" class="w-3.5 h-3.5"></i>
-                    </button>
-                </div>
-                <button type="button" onclick="setTodayDateFilter()" title="Select Today" class="px-2 py-0.5 rounded text-[11px] font-bold text-teal-800 bg-teal-100 hover:bg-teal-200 border border-teal-300 transition-colors cursor-pointer shadow-2xs">
-                    Today
-                </button>
-            </div>
-
-            <!-- Status Filter -->
-            <div class="flex items-center space-x-2">
-                <label for="statusFilter" class="text-[11px] font-bold text-slate-500 uppercase tracking-wider shrink-0 hidden xs:inline">Status:</label>
-                <select id="statusFilter" name="status"
-                    data-custom-select="true"
+                <input type="date" id="dateFilter" name="date" value="{{ selected_date }}"
                     hx-get="/attendance"
                     hx-trigger="change"
                     hx-target="#attendanceTableContainer"
-                    hx-include="#attendanceSearch, #dateFilter"
+                    hx-include="#attendanceSearch, #statusFilter, #monthFilter, #yearFilter, #scopeFilter, #roleFilter"
                     hx-push-url="true"
-                    hx-indicator="#att-search-spinner"
-                    class="custom-select w-full sm:w-44">
-                    <option value="all">All Records</option>
-                    <option value="normal" {% if selected_status == 'normal' %}selected{% endif %}>Verified Normal</option>
-                    <option value="missed" {% if selected_status == 'missed' %}selected{% endif %}>Missed Punch</option>
-                    <option value="overridden" {% if selected_status == 'overridden' %}selected{% endif %}>Overridden</option>
-                </select>
+                    onchange="toggleDateClearBtn(this.value)"
+                    class="py-0.5 px-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 font-mono font-semibold focus:outline-none focus:border-teal-600">
+                <button type="button" onclick="setTodayDateFilter()" title="Select Today" class="px-2 py-0.5 rounded text-[11px] font-bold text-teal-800 bg-teal-100 hover:bg-teal-200 border border-teal-300 transition-colors cursor-pointer shadow-2xs">
+                    Today
+                </button>
+                <button type="button" id="clearDateBtn" onclick="clearDateFilter()" title="Reset date filter" aria-label="Reset date filter" class="{% if not selected_date %}hidden {% endif %}p-1 rounded text-slate-500 bg-slate-100 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-300 border border-slate-300 cursor-pointer transition-colors flex items-center justify-center">
+                    <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                </button>
             </div>
+
+            <!-- Unified Filters Modal Trigger -->
+            <button type="button" id="openAttFiltersBtn" onclick="openAttFiltersModal()"
+                class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:border-teal-500 hover:bg-teal-50/50 text-xs font-bold text-slate-700 flex items-center space-x-2 shadow-2xs transition-colors cursor-pointer">
+                <i data-lucide="sliders-horizontal" class="w-4 h-4 text-teal-700"></i>
+                <span>Filters</span>
+                <span id="attFiltersBadge" class="hidden px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-teal-600 text-white leading-none">0</span>
+            </button>
         </div>
+        <!-- Hidden HTMX trigger used by Attendance Filters Modal Apply/Reset -->
+        <div id="attFilterTrigger"
+            hx-get="/attendance"
+            hx-trigger="applyFilters"
+            hx-target="#attendanceTableContainer"
+            hx-include="#attendanceSearch, #dateFilter, #monthFilter, #yearFilter, #statusFilter, #scopeFilter, #roleFilter, #departmentFilter"
+            hx-push-url="true"
+            hx-indicator="#att-search-spinner"
+            class="hidden"></div>
     </div>
 
     <!-- Attendance Log Table Card -->
@@ -221,6 +271,110 @@
 </div>
 {% endif %}
 
+{% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
+<!-- Manual Attendance Entry Modal (Web Only - HR/Admin) -->
+<div id="manualAttendanceModal" class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs hidden flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl overflow-visible animate-fadeIn">
+        <div class="px-6 py-4 bg-slate-50/80 border-b border-slate-200 rounded-t-2xl flex items-center justify-between">
+            <div class="flex items-center space-x-2">
+                <div class="p-1.5 rounded-lg bg-teal-100 text-teal-800">
+                    <i data-lucide="user-plus" class="w-4 h-4"></i>
+                </div>
+                <div>
+                    <h3 class="text-sm font-bold text-slate-900 font-heading">Manual Attendance Entry</h3>
+                    <p class="text-[11px] text-slate-500">Log attendance for an employee who missed punching.</p>
+                </div>
+            </div>
+            <button type="button" onclick="closeManualAttendanceModal()" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+
+        <form id="manualAttendanceForm" method="POST" action="/attendance/manual" class="p-6 space-y-4">
+            <!-- Searchable Downward Employee Select Dropdown (matching Single Draft Payroll) -->
+            <div class="relative" id="manualAttEmpDropdownContainer">
+                <label class="block text-xs font-bold text-slate-700 mb-1.5 uppercase tracking-wider">Select Employee <span class="text-rose-500">*</span></label>
+                <input type="hidden" name="employee_id" id="manual_att_employee_id" value="{{ manual_employees[0].id if manual_employees else '' }}" required>
+
+                <!-- Trigger Box -->
+                <button type="button" id="manualAttEmpTriggerBtn" onclick="toggleManualAttEmpDropdown()" class="w-full flex items-center justify-between text-left text-xs sm:text-sm bg-slate-50 hover:bg-white border border-slate-300 rounded-xl px-3 py-2.5 text-slate-900 focus:outline-none focus:ring-2 focus:ring-teal-600 transition-colors shadow-2xs cursor-pointer">
+                    <div class="min-w-0 flex-1 truncate flex items-center">
+                        <span class="font-mono text-[11px] px-2 py-0.5 rounded bg-teal-50 text-teal-800 font-semibold mr-1.5 shrink-0" id="manualAttSelectedEmpCode">{{ format_emp_code(manual_employees[0], company) if manual_employees else '' }}</span>
+                        <span class="font-bold text-slate-900 truncate" id="manualAttSelectedEmpName">{{ manual_employees[0].name if manual_employees else 'Choose Employee' }}</span>
+                        <span class="text-slate-400 text-xs ml-1 truncate" id="manualAttSelectedEmpDept">({{ (manual_employees[0].department.name if manual_employees[0].department and manual_employees[0].department.name else (manual_employees[0].department if manual_employees[0].department else 'General')) if manual_employees else '' }})</span>
+                    </div>
+                    <i data-lucide="chevron-down" id="manualAttDropdownChevron" class="w-4 h-4 text-slate-400 shrink-0 ml-2 transition-transform"></i>
+                </button>
+
+                <!-- Downward-Opening Options Panel with Real-time Search -->
+                <div id="manualAttEmpDropdownMenu" class="hidden absolute top-full left-0 right-0 mt-1.5 bg-white rounded-xl shadow-2xl border border-slate-200 p-2 z-50 transition-all">
+                    <div class="relative mb-2">
+                        <i data-lucide="search" class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5"></i>
+                        <input type="text" id="manualAttEmpSearchInput" oninput="debounceManualAttEmpSearch(this.value)" placeholder="Search by name, ID, or department..." class="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600">
+                    </div>
+
+                    <div class="max-h-52 overflow-y-auto space-y-1 divide-y divide-slate-100" id="manualAttEmpListContainer">
+                        {% for emp in manual_employees %}
+                        {% set emp_dept = emp.department.name if emp.department and emp.department.name else (emp.department or 'General') %}
+                        <div class="manual-att-emp-option p-2 rounded-lg hover:bg-teal-50 cursor-pointer flex items-center justify-between transition-colors"
+                             data-id="{{ emp.id }}"
+                             data-name="{{ emp.name }}"
+                             data-dept="{{ emp_dept }}"
+                             data-code="{{ format_emp_code(emp, company) }}"
+                             onclick="selectManualAttEmployee('{{ emp.id }}', '{{ emp.name|escape }}', '{{ emp_dept|escape }}', '{{ format_emp_code(emp, company)|escape }}')">
+                            <div class="min-w-0 flex-1 pr-2">
+                                <p class="text-xs font-bold text-slate-900 truncate leading-tight">{{ emp.name }}</p>
+                                <p class="text-[11px] text-slate-500 truncate mt-0.5"><span class="font-mono font-medium text-slate-400">{{ format_emp_code(emp, company) }}</span> • {{ emp_dept }} • <span class="capitalize text-teal-800 font-semibold">{{ emp.role|replace('_', ' ') }}</span></p>
+                            </div>
+                        </div>
+                        {% endfor %}
+                        <div id="manualAttEmpEmptyState" class="hidden py-4 text-center text-xs text-slate-400">
+                            No employees match your search
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3.5">
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1.5 uppercase tracking-wider">Date <span class="text-rose-500">*</span></label>
+                    <input type="date" name="date" id="manual_att_date" required class="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-600 focus:border-teal-600 font-mono">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1.5 uppercase tracking-wider">Work Mode</label>
+                    <select name="work_mode" class="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-600 focus:border-teal-600 bg-white">
+                        <option value="office">Office (On-Site / Geofenced)</option>
+                        <option value="wfh">WFH (Work From Home)</option>
+                        <option value="remote">Remote (Geofence Exempt / Field)</option>
+                    </select>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3.5">
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1.5 uppercase tracking-wider">Check-In Time <span class="text-rose-500">*</span></label>
+                    <input type="time" name="check_in_time" value="09:30" required class="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-600 focus:border-teal-600 font-mono">
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1.5 uppercase tracking-wider">Check-Out Time</label>
+                    <input type="time" name="check_out_time" value="18:30" class="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-600 focus:border-teal-600 font-mono">
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1.5 uppercase tracking-wider">Reason / Audit Remark <span class="text-rose-500">*</span></label>
+                <textarea name="reason" rows="2" required placeholder="e.g. Missed biometric punch, approved by manager..." class="w-full px-3.5 py-2.5 text-xs sm:text-sm rounded-xl border border-slate-300 focus:ring-2 focus:ring-teal-600 focus:border-teal-600"></textarea>
+            </div>
+
+            <div class="flex justify-end space-x-2.5 pt-2 border-t border-slate-100">
+                <button type="button" onclick="closeManualAttendanceModal()" class="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer">Cancel</button>
+                <button type="submit" class="px-5 py-2 text-xs font-bold text-white bg-[#008080] hover:bg-[#006666] rounded-xl shadow-xs transition-all cursor-pointer active:scale-95">Save Attendance</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
 <script>
     function openOverrideModal(id, inTime, outTime) {
         const modal = document.getElementById('overrideModal');
@@ -235,6 +389,160 @@
         const modal = document.getElementById('overrideModal');
         if (modal) modal.classList.add('hidden');
     }
+
+    function openManualAttendanceModal() {
+        const modal = document.getElementById('manualAttendanceModal');
+        if (!modal) return;
+        const dateInput = document.getElementById('manual_att_date');
+        if (dateInput && !dateInput.value) {
+            dateInput.value = new Date().toLocaleDateString('en-CA');
+        }
+        modal.classList.remove('hidden');
+        if (window.lucide) lucide.createIcons();
+    }
+
+    function closeManualAttendanceModal() {
+        const modal = document.getElementById('manualAttendanceModal');
+        if (modal) modal.classList.add('hidden');
+        const menu = document.getElementById('manualAttEmpDropdownMenu');
+        if (menu) menu.classList.add('hidden');
+        const chevron = document.getElementById('manualAttDropdownChevron');
+        if (chevron) chevron.style.transform = 'rotate(0deg)';
+    }
+
+    function toggleManualAttEmpDropdown() {
+        const menu = document.getElementById('manualAttEmpDropdownMenu');
+        const chevron = document.getElementById('manualAttDropdownChevron');
+        if (!menu) return;
+        const isHidden = menu.classList.contains('hidden');
+        menu.classList.toggle('hidden');
+        if (isHidden) {
+            const search = document.getElementById('manualAttEmpSearchInput');
+            if (search) {
+                search.value = '';
+                search.focus();
+                debounceManualAttEmpSearch('');
+            }
+            if (chevron) chevron.style.transform = 'rotate(180deg)';
+        } else {
+            if (chevron) chevron.style.transform = 'rotate(0deg)';
+        }
+    }
+
+    function selectManualAttEmployee(id, name, dept, code) {
+        const input = document.getElementById('manual_att_employee_id');
+        const nameEl = document.getElementById('manualAttSelectedEmpName');
+        const deptEl = document.getElementById('manualAttSelectedEmpDept');
+        const codeEl = document.getElementById('manualAttSelectedEmpCode');
+        if (input) input.value = id;
+        if (nameEl) nameEl.textContent = name;
+        if (deptEl) deptEl.textContent = dept ? `(${dept})` : '';
+        if (codeEl) codeEl.textContent = code || '';
+
+        const menu = document.getElementById('manualAttEmpDropdownMenu');
+        if (menu) menu.classList.add('hidden');
+        const chevron = document.getElementById('manualAttDropdownChevron');
+        if (chevron) chevron.style.transform = 'rotate(0deg)';
+    }
+
+    let manualAttEmpSearchTimer = null;
+    let manualAttEmpAbortController = null;
+    const manualAttEmpCache = new Map();
+    const MANUAL_ATT_CURRENT_USER_ID = {{ user.id|tojson }};
+    const MANUAL_ATT_IS_SUPER_ADMIN = {{ (user.role == 'super_admin')|tojson }};
+
+    function debounceManualAttEmpSearch(query) {
+        clearTimeout(manualAttEmpSearchTimer);
+        const q = (query || '').trim();
+        if (q.length === 1) return;
+
+        manualAttEmpSearchTimer = setTimeout(() => {
+            fetchManualAttEmployees(q);
+        }, 400);
+    }
+
+    async function fetchManualAttEmployees(query) {
+        const container = document.getElementById('manualAttEmpListContainer');
+        if (!container) return;
+        const q = (query || '').trim();
+
+        if (manualAttEmpCache.has(q)) {
+            renderManualAttEmpList(manualAttEmpCache.get(q));
+            return;
+        }
+
+        if (manualAttEmpAbortController) {
+            manualAttEmpAbortController.abort();
+        }
+        manualAttEmpAbortController = new AbortController();
+
+        try {
+            const res = await fetch(`/employees/api/search?q=${encodeURIComponent(q)}&limit=15`, {
+                signal: manualAttEmpAbortController.signal
+            });
+            if (!res.ok) return;
+            const rawEmployees = await res.json();
+            const employees = rawEmployees.filter((emp) => {
+                if (emp.id === MANUAL_ATT_CURRENT_USER_ID) return false;
+                if (!MANUAL_ATT_IS_SUPER_ADMIN && (emp.role || '').toLowerCase() === 'super admin') return false;
+                return true;
+            });
+            manualAttEmpCache.set(q, employees);
+            renderManualAttEmpList(employees);
+        } catch (err) {
+            if (err.name === 'AbortError') return;
+            console.error('Failed to search employees:', err);
+        }
+    }
+
+    function escapeManualAttHtml(str) {
+        if (!str) return '';
+        const div = document.createElement('div');
+        div.textContent = str;
+        return div.innerHTML;
+    }
+
+    function renderManualAttEmpList(employees) {
+        const container = document.getElementById('manualAttEmpListContainer');
+        if (!container) return;
+        container.innerHTML = '';
+
+        if (!employees || employees.length === 0) {
+            container.innerHTML = `
+                <div id="manualAttEmpEmptyState" class="py-4 text-center text-xs text-slate-400">
+                    No employees match your search
+                </div>`;
+            return;
+        }
+
+        employees.forEach(emp => {
+            const item = document.createElement('div');
+            item.className = 'manual-att-emp-option p-2 rounded-lg hover:bg-teal-50 cursor-pointer flex items-center justify-between transition-colors';
+            item.setAttribute('data-id', emp.id);
+            item.setAttribute('data-name', emp.name);
+            item.setAttribute('data-dept', emp.department);
+            item.setAttribute('data-code', emp.code);
+            item.onclick = () => selectManualAttEmployee(emp.id, emp.name, emp.department, emp.code);
+
+            item.innerHTML = `
+                <div class="min-w-0 flex-1 pr-2">
+                    <p class="text-xs font-bold text-slate-900 truncate leading-tight">${escapeManualAttHtml(emp.name)}</p>
+                    <p class="text-[11px] text-slate-500 truncate mt-0.5"><span class="font-mono font-medium text-slate-400">${escapeManualAttHtml(emp.code)}</span> • ${escapeManualAttHtml(emp.department)} • <span class="capitalize text-teal-800 font-semibold">${escapeManualAttHtml(emp.role)}</span></p>
+                </div>
+            `;
+            container.appendChild(item);
+        });
+    }
+
+    document.addEventListener('click', function(e) {
+        const container = document.getElementById('manualAttEmpDropdownContainer');
+        const menu = document.getElementById('manualAttEmpDropdownMenu');
+        const chevron = document.getElementById('manualAttDropdownChevron');
+        if (container && menu && !container.contains(e.target)) {
+            menu.classList.add('hidden');
+            if (chevron) chevron.style.transform = 'rotate(0deg)';
+        }
+    });
 
     function toggleDateClearBtn(val) {
         const btn = document.getElementById('clearDateBtn');
@@ -271,11 +579,65 @@
         }
     }
 
+    function setScope(newScope) {
+        const scopeInput = document.getElementById('scopeFilter');
+        if (scopeInput) {
+            scopeInput.value = newScope;
+        }
+        document.querySelectorAll('.scope-toggle-btn').forEach(btn => {
+            if (btn.dataset.scope === newScope) {
+                btn.className = 'scope-toggle-btn px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 bg-white text-teal-900 shadow-xs border border-slate-200/80';
+                const icon = btn.querySelector('i');
+                if (icon) {
+                    icon.classList.remove('text-slate-400');
+                    icon.classList.add('text-teal-600');
+                }
+            } else {
+                btn.className = 'scope-toggle-btn px-3 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center space-x-1.5 text-slate-600 hover:text-slate-900';
+                const icon = btn.querySelector('i');
+                if (icon) {
+                    icon.classList.remove('text-teal-600');
+                    icon.classList.add('text-slate-400');
+                }
+            }
+        });
+        const roleWrapper = document.getElementById('roleFilterWrapper');
+        if (roleWrapper) {
+            if (newScope === 'team') {
+                roleWrapper.classList.remove('hidden');
+            } else {
+                roleWrapper.classList.add('hidden');
+            }
+        }
+        const manualBtn = document.getElementById('manualEntryBtn');
+        if (manualBtn) {
+            manualBtn.classList.toggle('hidden', newScope !== 'team');
+        }
+        const myCalBtn = document.getElementById('myCalendarBtn');
+        if (myCalBtn) {
+            myCalBtn.classList.toggle('hidden', newScope !== 'my');
+        }
+        updateAttFiltersBadge();
+        // Trigger HTMX reload
+        if (window.htmx) {
+            htmx.ajax('GET', `/attendance?scope=${newScope}`, {
+                target: '#attendanceTableContainer',
+                include: '#attendanceSearch, #dateFilter, #monthFilter, #yearFilter, #statusFilter, #scopeFilter, #roleFilter',
+                pushUrl: true,
+                indicator: '#att-search-spinner'
+            });
+        }
+    }
+
     function exportAttendanceLogs() {
         const q = encodeURIComponent(document.getElementById('attendanceSearch')?.value || '');
         const date = encodeURIComponent(document.getElementById('dateFilter')?.value || '');
+        const month = encodeURIComponent(document.getElementById('monthFilter')?.value || '0');
+        const year = encodeURIComponent(document.getElementById('yearFilter')?.value || '0');
         const status = encodeURIComponent(document.getElementById('statusFilter')?.value || 'all');
-        window.location.href = `/attendance/export-excel?q=${q}&date=${date}&status=${status}`;
+        const scope = encodeURIComponent(document.getElementById('scopeFilter')?.value || 'team');
+        const role = encodeURIComponent(document.getElementById('roleFilter')?.value || 'all');
+        window.location.href = `/attendance/export-excel?q=${q}&date=${date}&month=${month}&year=${year}&status=${status}&scope=${scope}&role=${role}`;
     }
 
     // Refresh icons on HTMX partial swaps
@@ -289,8 +651,455 @@
         if (window.lucide) {
             lucide.createIcons();
         }
+        updateAttFiltersBadge();
     });
+
+    // Attendance Filters Modal Handlers
+    function openAttFiltersModal() {
+        const modal = document.getElementById('attendanceFiltersModal');
+        if (modal) {
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            if (window.lucide) lucide.createIcons();
+        }
+    }
+
+    function closeAttFiltersModal() {
+        const modal = document.getElementById('attendanceFiltersModal');
+        if (modal) {
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+    }
+
+    function updateAttFiltersBadge() {
+        const badge = document.getElementById('attFiltersBadge');
+        if (!badge) return;
+        let count = 0;
+        const monthEl = document.getElementById('monthFilter');
+        const yearEl = document.getElementById('yearFilter');
+        const statusEl = document.getElementById('statusFilter');
+        const roleEl = document.getElementById('roleFilter');
+        const roleWrapper = document.getElementById('roleFilterWrapper');
+        const deptEl = document.getElementById('departmentFilter');
+
+        if (monthEl && monthEl.value && monthEl.value !== '0') count++;
+        if (yearEl && yearEl.value && yearEl.value !== '0') count++;
+        if (statusEl && statusEl.value && statusEl.value !== 'all') count++;
+        if (roleEl && roleEl.tagName === 'SELECT' && (!roleWrapper || !roleWrapper.classList.contains('hidden')) && roleEl.value && roleEl.value !== 'all') {
+            count++;
+        }
+        if (deptEl && deptEl.tagName === 'SELECT' && deptEl.value && deptEl.value !== '0') {
+            count++;
+        }
+
+        if (count > 0) {
+            badge.textContent = String(count);
+            badge.classList.remove('hidden');
+        } else {
+            badge.textContent = '0';
+            badge.classList.add('hidden');
+        }
+    }
+
+    function applyAttFilters() {
+        updateAttFiltersBadge();
+        const triggerEl = document.getElementById('attFilterTrigger');
+        if (triggerEl && window.htmx) {
+            htmx.trigger(triggerEl, 'applyFilters');
+        }
+        closeAttFiltersModal();
+    }
+
+    function resetAttFilters() {
+        const defaults = [
+            ['monthFilter', '0'],
+            ['yearFilter', '0'],
+            ['statusFilter', 'all'],
+            ['roleFilter', 'all'],
+            ['departmentFilter', '0']
+        ];
+        defaults.forEach(([id, val]) => {
+            const el = document.getElementById(id);
+            if (el && el.tagName === 'SELECT') {
+                el.value = val;
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        });
+        applyAttFilters();
+    }
+
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') {
+            const modal = document.getElementById('attendanceFiltersModal');
+            if (modal && !modal.classList.contains('hidden')) {
+                closeAttFiltersModal();
+            }
+        }
+    });
+
+    // Interactive Monthly Attendance Calendar Modal
+    let calYear = new Date().getFullYear();
+    let calMonth = new Date().getMonth() + 1;
+    let calEmpId = null;
+    let calData = null;
+    let calSelectedIso = null;
+
+    function openAttendanceCalendarModal(empId = null) {
+        calEmpId = empId;
+        const modal = document.getElementById('attendanceCalendarModal');
+        if (modal) {
+            modal.classList.remove('hidden');
+            loadAttendanceCalendar();
+        }
+    }
+
+    function closeAttendanceCalendarModal() {
+        const modal = document.getElementById('attendanceCalendarModal');
+        if (modal) modal.classList.add('hidden');
+    }
+
+    function changeCalendarMonth(delta) {
+        calMonth += delta;
+        if (calMonth < 1) {
+            calMonth = 12;
+            calYear -= 1;
+        } else if (calMonth > 12) {
+            calMonth = 1;
+            calYear += 1;
+        }
+        calSelectedIso = null;
+        loadAttendanceCalendar();
+    }
+
+    function jumpCalendarToday() {
+        const now = new Date();
+        calYear = now.getFullYear();
+        calMonth = now.getMonth() + 1;
+        calSelectedIso = null;
+        loadAttendanceCalendar();
+    }
+
+    async function loadAttendanceCalendar() {
+        const grid = document.getElementById('attCalGrid');
+        if (grid) grid.style.opacity = '0.45';
+        const params = new URLSearchParams({ year: calYear, month: calMonth });
+        if (calEmpId) params.set('employee_id', calEmpId);
+        try {
+            const res = await fetch('/attendance/calendar-data?' + params.toString(), { cache: 'no-store' });
+            if (!res.ok) throw new Error('Failed to load calendar');
+            calData = await res.json();
+            if (!calSelectedIso) calSelectedIso = calData.today;
+            renderAttendanceCalendar();
+        } catch (e) {
+            if (grid) grid.innerHTML = '<div class="col-span-7 py-8 text-center text-xs text-rose-600 font-semibold">Unable to load calendar data.</div>';
+        } finally {
+            if (grid) grid.style.opacity = '1';
+        }
+    }
+
+    function selectCalendarDay(iso) {
+        calSelectedIso = iso;
+        renderAttendanceCalendar();
+    }
+
+    function onCalMonthYearChange() {
+        const mSel = document.getElementById('attCalMonthSelect');
+        const ySel = document.getElementById('attCalYearSelect');
+        if (mSel) calMonth = parseInt(mSel.value, 10) || calMonth;
+        if (ySel) calYear = parseInt(ySel.value, 10) || calYear;
+        calSelectedIso = null;
+        loadAttendanceCalendar();
+    }
+
+    function renderAttendanceCalendar() {
+        if (!calData) return;
+        document.getElementById('attCalTitle').textContent = `${calData.employee_name}'s Attendance`;
+        const mSel = document.getElementById('attCalMonthSelect');
+        const ySel = document.getElementById('attCalYearSelect');
+        if (mSel) {
+            mSel.value = String(calData.month);
+            mSel.dispatchEvent(new Event('custom-select:sync'));
+        }
+        if (ySel) {
+            ySel.value = String(calData.year);
+            ySel.dispatchEvent(new Event('custom-select:sync'));
+        }
+        document.getElementById('attCalSumP').textContent = calData.summary.present;
+        document.getElementById('attCalSumW').textContent = calData.summary.wfh;
+        document.getElementById('attCalSumM').textContent = calData.summary.missed;
+        document.getElementById('attCalSumA').textContent = calData.summary.overridden;
+        document.getElementById('attCalSumHol').textContent = calData.summary.holiday || 0;
+        document.getElementById('attCalSumAbs').textContent = calData.summary.absent || 0;
+
+        const grid = document.getElementById('attCalGrid');
+        const firstDay = new Date(calData.year, calData.month - 1, 1).getDay();
+        const daysInMonth = new Date(calData.year, calData.month, 0).getDate();
+        const weekOffs = calData.week_off_days || [5, 6];
+        let html = '';
+
+        for (let i = 0; i < firstDay; i++) {
+            html += '<div class="h-10 rounded-lg bg-slate-50/50"></div>';
+        }
+        for (let d = 1; d <= daysInMonth; d++) {
+            const iso = `${calData.year}-${String(calData.month).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+            const info = calData.days[iso];
+            const jsDay = new Date(calData.year, calData.month - 1, d).getDay();
+            const isWO = weekOffs.includes((jsDay + 6) % 7);
+            const isToday = iso === calData.today;
+            const isSel = iso === calSelectedIso;
+
+            let bg = isWO && !info ? 'bg-teal-50/40 border-slate-200' : 'bg-white border-slate-100';
+            let badge = !info && isWO ? '<span class="text-[10px] font-bold text-teal-800">WO</span>' : '';
+            if (info) {
+                if (info.tag === 'ADJ') {
+                    bg = 'bg-amber-50 border-amber-200';
+                    badge = '<span class="text-[10px] font-extrabold text-amber-700">ADJ</span>';
+                } else if (info.tag === '!') {
+                    bg = 'bg-rose-50 border-rose-200';
+                    badge = '<span class="text-[10px] font-extrabold text-rose-700">!</span>';
+                } else if (info.tag === 'WFH') {
+                    bg = 'bg-sky-50 border-sky-200';
+                    badge = '<span class="text-[10px] font-extrabold text-sky-700">WFH</span>';
+                } else if (info.tag === 'LV') {
+                    bg = 'bg-purple-50 border-purple-200';
+                    badge = '<span class="text-[10px] font-extrabold text-purple-700">LV</span>';
+                } else if (info.tag === 'HOL') {
+                    bg = 'bg-indigo-50 border-indigo-200';
+                    badge = '<span class="text-[10px] font-extrabold text-indigo-700">HOL</span>';
+                } else if (info.tag === 'ABS') {
+                    bg = 'bg-rose-50/70 border-rose-200';
+                    badge = '<span class="text-[10px] font-extrabold text-rose-600">ABS</span>';
+                } else if (info.tag === 'PEND') {
+                    bg = 'bg-yellow-50 border-yellow-300';
+                    badge = '<span class="text-[10px] font-extrabold text-yellow-700">PEND</span>';
+                } else if (info.tag === 'REJ') {
+                    bg = 'bg-rose-50 border-rose-300';
+                    badge = '<span class="text-[10px] font-extrabold text-rose-700">REJ</span>';
+                } else if (info.tag === 'LAP') {
+                    bg = 'bg-slate-100 border-slate-300';
+                    badge = '<span class="text-[10px] font-extrabold text-slate-600">LAP</span>';
+                } else {
+                    bg = 'bg-emerald-50 border-emerald-200';
+                    badge = '<span class="text-[10px] font-extrabold text-emerald-700">P</span>';
+                }
+            }
+            const ring = isSel ? 'ring-2 ring-teal-700' : isToday ? 'ring-2 ring-teal-400' : '';
+            html += `<button type="button" onclick="selectCalendarDay('${iso}')" class="h-10 rounded-lg border ${bg} ${ring} flex flex-col items-center justify-center hover:brightness-95 transition-all cursor-pointer">
+                <span class="text-[11px] font-bold leading-tight ${isToday ? 'text-teal-700' : 'text-slate-800'}">${d}</span>
+                ${badge}
+            </button>`;
+        }
+        grid.innerHTML = html;
+
+        const insp = document.getElementById('attCalInspector');
+        const selInfo = calSelectedIso ? calData.days[calSelectedIso] : null;
+        const capStatus = (s) => s ? s.charAt(0).toUpperCase() + s.slice(1) : '';
+        const statusColor = (s) => {
+            if (s === 'approved') return 'text-emerald-700 bg-emerald-50 border-emerald-200';
+            if (s === 'pending') return 'text-yellow-800 bg-yellow-50 border-yellow-300';
+            if (s === 'rejected') return 'text-rose-700 bg-rose-50 border-rose-200';
+            if (s === 'lapsed') return 'text-slate-600 bg-slate-100 border-slate-300';
+            return 'text-slate-700 bg-slate-100 border-slate-200';
+        };
+        if (!calSelectedIso) {
+            insp.innerHTML = '<p class="text-xs text-slate-500">Select a date to inspect punch details.</p>';
+        } else if (!selInfo) {
+            const jsDay = new Date(`${calSelectedIso}T00:00:00`).getDay();
+            const isWO = weekOffs.includes((jsDay + 6) % 7);
+            insp.innerHTML = `<div class="flex items-center justify-between"><span class="text-xs font-bold text-slate-800">${calSelectedIso}</span><span class="px-2 py-0.5 rounded text-[11px] font-bold ${isWO ? 'bg-teal-50 text-teal-800 border border-teal-200' : 'bg-slate-100 text-slate-700 border border-slate-200'}">${isWO ? 'Week Off' : 'Working Day — No Punch'}</span></div>`;
+        } else {
+            const headerRight = selInfo.sessions
+                ? `<span class="text-xs font-bold text-teal-800">${selInfo.total_active} (${selInfo.work_mode.toUpperCase()})</span>`
+                : selInfo.tag === 'HOL'
+                    ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold border text-indigo-700 bg-indigo-50 border-indigo-200">Public Holiday</span>`
+                    : selInfo.tag === 'ABS'
+                        ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold border text-rose-700 bg-rose-50 border-rose-200">Absent</span>`
+                        : `<span class="px-2 py-0.5 rounded text-[11px] font-bold border ${statusColor(selInfo.leave_info?.status || selInfo.wfh_info?.status)}">${selInfo.tag === 'LV' ? 'Approved Leave' : selInfo.tag === 'WFH' ? 'Approved WFH' : selInfo.tag === 'PEND' ? 'Pending Request' : selInfo.tag === 'REJ' ? 'Rejected Request' : 'Lapsed Request'}</span>`;
+            const holHtml = selInfo.holiday_info
+                ? `<p class="text-[11px] font-semibold text-indigo-700">Holiday: ${selInfo.holiday_info.name}</p>`
+                : '';
+            const lvHtml = selInfo.leave_info
+                ? `<p class="text-[11px] font-semibold ${selInfo.leave_info.status === 'rejected' ? 'text-rose-700' : selInfo.leave_info.status === 'pending' ? 'text-yellow-700' : selInfo.leave_info.status === 'lapsed' ? 'text-slate-600' : 'text-purple-700'}">${capStatus(selInfo.leave_info.status)} Leave: ${selInfo.leave_info.type}${selInfo.leave_info.reason ? ' — ' + selInfo.leave_info.reason : ''}</p>`
+                : '';
+            const wfHtml = selInfo.wfh_info
+                ? `<p class="text-[11px] font-semibold ${selInfo.wfh_info.status === 'rejected' ? 'text-rose-700' : selInfo.wfh_info.status === 'pending' ? 'text-yellow-700' : selInfo.wfh_info.status === 'lapsed' ? 'text-slate-600' : 'text-sky-700'}">${capStatus(selInfo.wfh_info.status)} WFH${selInfo.wfh_info.reason ? ': ' + selInfo.wfh_info.reason : ''}</p>`
+                : '';
+            insp.innerHTML = `<div class="space-y-1">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-slate-900">${calSelectedIso}</span>
+                    ${headerRight}
+                </div>
+                ${selInfo.sessions ? `<p class="text-xs text-slate-600 font-mono">${selInfo.sessions}</p>` : ''}
+                ${holHtml}
+                ${lvHtml}
+                ${wfHtml}
+                ${selInfo.override_reason ? `<p class="text-[11px] text-amber-700 font-medium">Override: ${selInfo.override_reason}</p>` : ''}
+            </div>`;
+        }
+    }
 </script>
 
+<!-- Interactive Monthly Attendance Calendar Modal -->
+<div id="attendanceCalendarModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-3 bg-slate-900/50 backdrop-blur-xs">
+    <div class="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+            <div>
+                <h3 id="attCalTitle" class="text-sm font-bold text-slate-900">Attendance Calendar</h3>
+                <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold mt-1.5">
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#ecfdf5;color:#047857;border-color:#a7f3d0;">P: Present</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#e0f2fe;color:#0369a1;border-color:#7dd3fc;">WFH: Remote</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#f3e8ff;color:#7e22ce;border-color:#d8b4fe;">LV: Leave</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#eef2ff;color:#4338ca;border-color:#c7d2fe;">HOL: Holiday</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#f0fdfa;color:#115e59;border-color:#99f6e4;">WO: Week Off</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#fff1f2;color:#e11d48;border-color:#fecdd3;">ABS: Absent</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#fefce8;color:#a16207;border-color:#fde047;">PEND: Pending</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#fff1f2;color:#be123c;border-color:#fda4af;">REJ: Rejected</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#f1f5f9;color:#475569;border-color:#cbd5e1;">LAP: Lapsed</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#fff1f2;color:#be123c;border-color:#fecdd3;">!: Missed</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#fffbeb;color:#b45309;border-color:#fde68a;">ADJ: Adjusted</span>
+                </div>
+            </div>
+            <div class="flex items-center space-x-2">
+                <button type="button" onclick="jumpCalendarToday()" class="px-2.5 py-1 rounded-lg text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100 cursor-pointer">Today</button>
+                <button type="button" onclick="closeAttendanceCalendarModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+        </div>
+        <div class="p-4 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+                <button type="button" onclick="changeCalendarMonth(-1)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">&lt;</button>
+                <div class="flex items-center gap-2">
+                    <select id="attCalMonthSelect" data-custom-select="true" onchange="onCalMonthYearChange()" class="custom-select w-32 text-xs">
+                        {% for m_idx, m_name in [(1,'January'),(2,'February'),(3,'March'),(4,'April'),(5,'May'),(6,'June'),(7,'July'),(8,'August'),(9,'September'),(10,'October'),(11,'November'),(12,'December')] %}
+                        <option value="{{ m_idx }}">{{ m_name }}</option>
+                        {% endfor %}
+                    </select>
+                    <select id="attCalYearSelect" data-custom-select="true" onchange="onCalMonthYearChange()" class="custom-select w-24 text-xs">
+                        {% for yr in available_years %}
+                        <option value="{{ yr }}">{{ yr }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <button type="button" onclick="changeCalendarMonth(1)" class="px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer">&gt;</button>
+            </div>
+            <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-center">
+                <div class="rounded-xl bg-emerald-50 border border-emerald-200 py-1.5"><span class="text-[10px] font-bold text-emerald-700 uppercase block">Present</span><span id="attCalSumP" class="text-sm font-extrabold text-emerald-900">0</span></div>
+                <div class="rounded-xl bg-sky-50 border border-sky-200 py-1.5"><span class="text-[10px] font-bold text-sky-700 uppercase block">WFH</span><span id="attCalSumW" class="text-sm font-extrabold text-sky-900">0</span></div>
+                <div class="rounded-xl bg-indigo-50 border border-indigo-200 py-1.5"><span class="text-[10px] font-bold text-indigo-700 uppercase block">Holiday</span><span id="attCalSumHol" class="text-sm font-extrabold text-indigo-900">0</span></div>
+                <div class="rounded-xl bg-rose-50 border border-rose-200 py-1.5"><span class="text-[10px] font-bold text-rose-700 uppercase block">Absent</span><span id="attCalSumAbs" class="text-sm font-extrabold text-rose-900">0</span></div>
+                <div class="rounded-xl bg-rose-50 border border-rose-200 py-1.5"><span class="text-[10px] font-bold text-rose-700 uppercase block">Missed</span><span id="attCalSumM" class="text-sm font-extrabold text-rose-900">0</span></div>
+                <div class="rounded-xl bg-amber-50 border border-amber-200 py-1.5"><span class="text-[10px] font-bold text-amber-700 uppercase block">Adjusted</span><span id="attCalSumA" class="text-sm font-extrabold text-amber-900">0</span></div>
+            </div>
+            <div class="grid grid-cols-7 gap-1.5 text-center text-[11px] font-bold text-slate-500">
+                <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+            </div>
+            <div id="attCalGrid" class="grid grid-cols-7 gap-1.5 transition-opacity duration-150"></div>
+            <div id="attCalInspector" class="rounded-xl bg-slate-50 border border-slate-200 p-3"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Attendance Filters Modal -->
+<div id="attendanceFiltersModal" onclick="if(event.target === this) closeAttFiltersModal()" class="hidden fixed inset-0 z-50 items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-xs">
+    <div class="bg-white rounded-2xl max-w-lg w-full border border-slate-200 shadow-2xl overflow-visible animate-fadeIn">
+        <div class="px-5 sm:px-6 py-4 bg-teal-50/70 border-b border-teal-100 rounded-t-2xl flex items-center justify-between">
+            <div class="flex items-center space-x-2.5">
+                <div class="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
+                    <i data-lucide="sliders-horizontal" class="w-4 h-4"></i>
+                </div>
+                <div>
+                    <h3 class="text-sm sm:text-base font-bold text-slate-900 font-heading">Attendance Filters</h3>
+                    <p class="text-[11px] text-slate-500">Filter attendance records by month, year, status, and role.</p>
+                </div>
+            </div>
+            <button type="button" onclick="closeAttFiltersModal()" class="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-teal-100/60 transition-colors cursor-pointer">
+                <i data-lucide="x" class="w-4 h-4"></i>
+            </button>
+        </div>
+
+        <div class="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <!-- Month -->
+            <div>
+                <label for="monthFilter" class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Month</label>
+                <select id="monthFilter" name="month" data-custom-select="true" class="custom-select w-full text-xs">
+                    <option value="0" {% if not selected_month %}selected{% endif %}>All Months</option>
+                    {% for m_idx, m_name in [(1,'Jan'),(2,'Feb'),(3,'Mar'),(4,'Apr'),(5,'May'),(6,'Jun'),(7,'Jul'),(8,'Aug'),(9,'Sep'),(10,'Oct'),(11,'Nov'),(12,'Dec')] %}
+                    <option value="{{ m_idx }}" {% if selected_month == m_idx %}selected{% endif %}>{{ m_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Year -->
+            <div>
+                <label for="yearFilter" class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Year</label>
+                <select id="yearFilter" name="year" data-custom-select="true" class="custom-select w-full text-xs">
+                    <option value="0" {% if not selected_year %}selected{% endif %}>Recent</option>
+                    {% for yr in available_years %}
+                    <option value="{{ yr }}" {% if selected_year == yr %}selected{% endif %}>{{ yr }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Status -->
+            <div>
+                <label for="statusFilter" class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Records</label>
+                <select id="statusFilter" name="status" data-custom-select="true" class="custom-select w-full text-xs">
+                    <option value="all">All Records</option>
+                    <option value="normal" {% if selected_status == 'normal' %}selected{% endif %}>Verified Normal</option>
+                    <option value="missed" {% if selected_status == 'missed' %}selected{% endif %}>Missed Punch</option>
+                    <option value="overridden" {% if selected_status == 'overridden' %}selected{% endif %}>Overridden</option>
+                </select>
+            </div>
+
+            <!-- Role Filter (Higher Roles in Team Mode) -->
+            {% if is_higher_role and user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
+            <div id="roleFilterWrapper" class="{% if selected_scope == 'my' %}hidden{% endif %}">
+                <label for="roleFilter" class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Role</label>
+                <select id="roleFilter" name="role" data-custom-select="true" class="custom-select w-full text-xs">
+                    <option value="all" {% if selected_role == 'all' %}selected{% endif %}>All Roles</option>
+                    <option value="manager" {% if selected_role == 'manager' %}selected{% endif %}>Managers</option>
+                    <option value="hr" {% if selected_role == 'hr' %}selected{% endif %}>HR Staff</option>
+                    <option value="employee" {% if selected_role == 'employee' %}selected{% endif %}>Employees</option>
+                    <option value="intern" {% if selected_role == 'intern' %}selected{% endif %}>Interns</option>
+                </select>
+            </div>
+            {% else %}
+            <input type="hidden" id="roleFilter" name="role" value="{{ selected_role or 'all' }}">
+            {% endif %}
+
+            <!-- Department Filter (Team Mode) -->
+            {% if is_higher_role %}
+            <div id="departmentFilterWrapper" class="{% if selected_scope == 'my' %}hidden{% endif %}">
+                <label for="departmentFilter" class="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1.5">Department</label>
+                <select id="departmentFilter" name="department_id" data-custom-select="true" class="custom-select w-full text-xs">
+                    <option value="0">All Departments</option>
+                    {% for dept in all_departments %}
+                    <option value="{{ dept.id }}" {% if selected_department_id == dept.id %}selected{% endif %}>{{ dept.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            {% else %}
+            <input type="hidden" id="departmentFilter" name="department_id" value="0">
+            {% endif %}
+        </div>
+
+        <div class="px-5 sm:px-6 py-4 bg-slate-50/80 border-t border-slate-100 rounded-b-2xl flex items-center justify-between gap-3">
+            <button type="button" onclick="resetAttFilters()" class="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 hover:text-rose-700 hover:bg-rose-50 border border-slate-200 transition-colors cursor-pointer">
+                Reset All
+            </button>
+            <div class="flex items-center space-x-2">
+                <button type="button" onclick="closeAttFiltersModal()" class="px-4 py-2 rounded-xl text-xs font-bold text-slate-700 bg-slate-100 hover:bg-slate-200 transition-colors cursor-pointer">
+                    Cancel
+                </button>
+                <button type="button" onclick="applyAttFilters()" class="px-5 py-2 rounded-xl text-xs font-bold text-white bg-[#008080] hover:bg-[#006666] shadow-sm transition-all active:scale-95 cursor-pointer flex items-center space-x-1.5">
+                    <i data-lucide="check" class="w-4 h-4"></i>
+                    <span>Apply Filters</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 

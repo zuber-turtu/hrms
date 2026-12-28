@@ -26,11 +26,15 @@ from app.models import (
     LeaveBalance,
     LeaveApplication,
     WfhRequest,
+    Notification,
+    DevicePushToken,
+    LetterTemplate,
+    LetterDraft,
 )
 from fastapi.middleware.cors import CORSMiddleware
 from app.dependencies import get_password_hash, extract_token_from_request
 from app.config import settings
-from app.routers import auth, dashboard, company, employees, attendance, payroll, audit, departments, documents, leaves
+from app.routers import auth, dashboard, company, employees, attendance, payroll, audit, departments, documents, leaves, notifications, letters
 from app.routers.api.v1 import api_v1_router
 
 
@@ -62,6 +66,8 @@ def ensure_schema_columns(db_engine):
                 "currency_code": "VARCHAR(10) DEFAULT 'INR'",
                 "support_email": "VARCHAR(255)",
                 "website": "VARCHAR(255)",
+                "working_days_per_month": "INTEGER DEFAULT 22",
+                "week_off_days": "VARCHAR(50) DEFAULT '5,6'",
                 "standard_hours_per_day": "FLOAT DEFAULT 8.0",
                 "half_day_threshold_hours": "FLOAT DEFAULT 4.5",
                 "lunch_break_hours": "FLOAT DEFAULT 1.0",
@@ -427,6 +433,9 @@ app = FastAPI(
     description="Full-featured enterprise HRMS backend with REST API v1 and interactive web portal.",
     version="1.0.0",
     lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
 )
 
 # Enable CORS for SPA (React / Next.js / Vue) and Mobile (Flutter / React Native)
@@ -436,6 +445,16 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=[
+        "X-Total-Count",
+        "X-Total-Pages",
+        "X-Current-Page",
+        "X-Has-Next",
+        "X-All-Count",
+        "X-Draft-Count",
+        "X-Finalized-Count",
+        "X-Paid-Count",
+    ],
 )
 
 from app.utils.timezone import get_ist_today, get_ist_now
@@ -507,6 +526,15 @@ async def add_security_headers_middleware(request: Request, call_next):
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     response.headers["Permissions-Policy"] = "geolocation=(self), microphone=(), camera=()"
     response.headers["X-XSS-Protection"] = "1; mode=block"
+
+    # Prevent browser back-button / bfcache from serving stale HTMX partials or expired-session HTML
+    if not request.url.path.startswith("/static") and not request.url.path.startswith("/api/"):
+        existing_vary = response.headers.get("Vary", "")
+        if "HX-Request" not in existing_vary:
+            response.headers["Vary"] = f"{existing_vary}, HX-Request".strip(", ")
+        if "text/html" in response.headers.get("content-type", ""):
+            response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+            response.headers["Pragma"] = "no-cache"
 
     # Auto-cleanup one-time flash message cookie
     from app.utils.flash import COOKIE_NAME
@@ -597,6 +625,8 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException):
         )
 
     if exc.status_code == 401:
+        if request.headers.get("HX-Request"):
+            return Response(status_code=200, headers={"HX-Redirect": "/login"})
         return RedirectResponse(url="/login", status_code=303)
 
     if exc.status_code == 403:
@@ -655,6 +685,8 @@ app.include_router(audit.router)
 app.include_router(departments.router)
 app.include_router(documents.router)
 app.include_router(leaves.router)
+app.include_router(notifications.router)
+app.include_router(letters.router)
 
 # Include REST API v1 Routers (JSON / Mobile / SPA)
 app.include_router(api_v1_router)

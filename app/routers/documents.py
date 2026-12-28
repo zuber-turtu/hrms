@@ -19,6 +19,7 @@ from app.dependencies import require_auth, RoleChecker
 from app.services.storage import get_storage_provider
 from app.utils.timezone import get_ist_now
 from app.utils.flash import flash_redirect
+from app.services.notification_service import notify_document_event
 from app.utils.permissions import assert_can_manage_employee, can_manage_employee
 from app.services.excel_exporter import export_kyc_compliance_excel
 from app.utils.pagination import paginate_query
@@ -455,6 +456,8 @@ async def upload_employee_document(
     )
     db.add(audit)
     db.commit()
+    if not is_hr:
+        notify_document_event(db, employee, doc_record.title, "uploaded")
 
     if redirect_target:
         return flash_redirect(url=redirect_target, message="Document uploaded successfully", category="success")
@@ -469,15 +472,15 @@ async def upload_employee_document(
 # =========================================================================
 
 def check_document_access(document: EmployeeDocument, current_user: Employee):
-    """Enforces strict RBAC: Owner, Manager of same dept, or HR Admin / Super Admin."""
-    if current_user.role in ["super_admin", "admin", "hr", "hr_admin"] or getattr(current_user, "is_super_admin", False):
-        return True
+    """Enforces strict RBAC: Owner or HR Admin / Super Admin within subordinate scope."""
     if document.employee_id == current_user.id:
         return True
-    if current_user.role == "manager":
-        emp = document.employee
-        if emp and emp.department_id == current_user.department_id and emp.role not in ["super_admin", "admin", "hr", "hr_admin"]:
-            return True
+    if current_user.role == "super_admin" or getattr(current_user, "is_super_admin", False):
+        return True
+    if current_user.role in ["admin", "hr", "hr_admin"]:
+        from app.utils.permissions import can_access_subordinate
+
+        return bool(document.employee and can_access_subordinate(current_user, document.employee))
     return False
 
 
@@ -623,6 +626,7 @@ async def verify_document(
     )
     db.add(audit)
     db.commit()
+    notify_document_event(db, document.employee, document.title, status_choice, document.rejection_reason)
 
     return RedirectResponse(url=f"/employees/{document.employee_id}#documents", status_code=303)
 
@@ -646,6 +650,9 @@ async def delete_document(
     if not is_self:
         assert_can_manage_employee(current_user, document.employee, "delete documents of")
 
+    # Non-HR employees cannot delete verified documents or official HR-issued letters
+    if not is_hr and document.status == "verified":
+        raise HTTPException(status_code=403, detail="Verified or official HR-issued documents cannot be deleted.")
 
     emp_id = document.employee_id
     storage = get_storage_provider()
@@ -653,6 +660,12 @@ async def delete_document(
         storage.delete_file(document.file_url)
     except Exception:
         pass
+
+    # Unlink any LetterDraft referencing this EmployeeDocument to avoid FK violations
+    from app.models.letter import LetterDraft
+    db.query(LetterDraft).filter(LetterDraft.issued_document_id == document.id).update(
+        {LetterDraft.issued_document_id: None}, synchronize_session=False
+    )
 
     db.delete(document)
     db.commit()
@@ -675,7 +688,7 @@ async def documents_compliance_dashboard(
     status_filter: Optional[str] = None,
     q: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: Employee = Depends(allow_manager_or_hr),
+    current_user: Employee = Depends(allow_hr_admin),
 ):
     """Organization document compliance dashboard with fast SQL KPIs and server-side pagination."""
     dept_id = None
@@ -814,7 +827,7 @@ async def export_kyc_compliance_spreadsheet(
     status_filter: Optional[str] = "all",
     q: Optional[str] = None,
     db: Session = Depends(get_db),
-    current_user: Employee = Depends(allow_manager_or_hr),
+    current_user: Employee = Depends(allow_hr_admin),
 ):
     """Exports workforce KYC and paperwork compliance matrix to Excel."""
     dept_id = None

@@ -1,0 +1,657 @@
+{% extends "base.html" %}
+
+{% block title %}Letter Builder — {{ employee.name }} | HRMS{% endblock %}
+{% block page_title %}Official Letter Builder{% endblock %}
+
+{% block content %}
+<style>
+    .doc-bullet-item::before {
+        content: "•";
+        position: absolute;
+        left: 4px;
+        color: #0f766e;
+        font-weight: 700;
+    }
+</style>
+<div class="space-y-5 max-w-[1440px] mx-auto">
+
+    <!-- Top Header -->
+    <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="flex items-center gap-3.5">
+            <a href="/employees/{{ employee.id }}/view?tab=documents"
+                class="w-9 h-9 rounded-xl border border-slate-200 hover:bg-slate-50 flex items-center justify-center text-slate-600 transition-colors">
+                <i data-lucide="arrow-left" class="w-4 h-4"></i>
+            </a>
+            <div>
+                <div class="flex items-center gap-2">
+                    <h2 class="text-base font-extrabold text-slate-900">{{ template.name }} — {{ employee.name }}</h2>
+                    {% if draft and draft.status == 'draft' %}
+                    <span class="px-2 py-0.5 text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 rounded-full">Saved Draft (HR Only)</span>
+                    {% elif draft and draft.status == 'issued' %}
+                    <span class="px-2 py-0.5 text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-full">Issued</span>
+                    {% endif %}
+                </div>
+                
+            </div>
+        </div>
+
+        {% if not draft and all_templates|length > 1 %}
+        <div class="flex items-center gap-2.5">
+            <label class="text-xs font-semibold text-slate-600 shrink-0">Template:</label>
+            <select data-custom-select="true" class="custom-select min-w-[220px]"
+                onchange="window.location.href='/employees/{{ employee.id }}/letters/new?template_id=' + this.value">
+                {% for t in all_templates %}
+                <option value="{{ t.id }}" {% if t.id == template.id %}selected{% endif %}>{{ t.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Main Form (2-Column Side-by-Side) -->
+    <form id="letterBuilderForm" method="POST" action="/employees/{{ employee.id }}/letters/issue" enctype="multipart/form-data">
+        <input type="hidden" name="template_id" value="{{ template.id }}">
+        {% if draft %}
+        <input type="hidden" name="draft_id" value="{{ draft.id }}">
+        {% endif %}
+        <input type="hidden" id="outputFormatInput" name="output_format" value="pdf">
+        <input type="hidden" id="useCustomBodyInput" name="use_custom_body" value="{{ '1' if use_custom_body else '0' }}">
+        <textarea id="customBodyHtmlInput" name="custom_body_html" class="hidden"></textarea>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+            <!-- LEFT COLUMN: Editor (6 cols) -->
+            <div class="lg:col-span-6 space-y-5">
+
+                <!-- Letter Metadata + Mode Toggle -->
+                <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-4">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Document Title</label>
+                            <input type="text" name="letter_title" required value="{{ draft.title if draft else template.name }}"
+                                class="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-700 mb-1">Reference Number</label>
+                            <input type="text" name="ref_number" value="{{ ref_number }}"
+                                class="w-full px-3 py-2 text-sm font-mono border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 outline-none">
+                        </div>
+                    </div>
+
+                    <!-- Mode Tabs -->
+                    <div class="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                        <div class="inline-flex rounded-xl bg-slate-100 p-1">
+                            <button type="button" id="btnModePlaceholders" onclick="setEditorMode(false)"
+                                class="px-3 py-1.5 text-xs font-bold rounded-lg transition-colors">
+                                1. Placeholder Fields
+                            </button>
+                            <button type="button" id="btnModeCustomBody" onclick="setEditorMode(true)"
+                                class="px-3 py-1.5 text-xs font-bold rounded-lg transition-colors">
+                                2. Edit Paragraphs / Add Lines
+                            </button>
+                        </div>
+                        <button type="button" onclick="refreshLivePdfPreview()"
+                            class="px-3 py-1.5 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold rounded-lg transition-colors inline-flex items-center gap-1.5">
+                            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+                            Refresh Preview
+                        </button>
+                    </div>
+                </div>
+
+                <!-- PANEL 1: Placeholder Inputs (Grouped & Aligned) -->
+                <div id="panelPlaceholders" class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-5">
+                    <div class="flex items-center justify-between">
+                        <h3 class="text-sm font-bold text-slate-900">Placeholder Values ({{ placeholders|length }})</h3>
+                    </div>
+
+                    {% macro render_ph_field(ph) %}
+                    {% set is_multiline = ph in ['employee_address', 'company_address', 'termination_reason', 'company_property_list', 'accrued_benefits', 'role_responsibility_1', 'role_responsibility_2', 'role_responsibility_3', 'other_departments'] %}
+                    <div class="{% if is_multiline %}sm:col-span-2{% endif %}">
+                        <label class="flex flex-wrap items-center justify-between gap-1 text-xs font-semibold text-slate-700 mb-1.5">
+                            <span>{{ placeholder_labels.get(ph, ph.replace('_', ' ').title()) }}</span>
+                            <code class="text-[10px] font-mono text-teal-700 bg-teal-50 px-1.5 py-0.5 rounded shrink-0">{% raw %}{{{% endraw %} {{ ph }} {% raw %}}}{% endraw %}</code>
+                        </label>
+                        {% if is_multiline %}
+                        <textarea name="ph__{{ ph }}" rows="2"
+                            class="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 outline-none">{{ context_values.get(ph, '') }}</textarea>
+                        {% else %}
+                        <input type="text" name="ph__{{ ph }}" value="{{ context_values.get(ph, '') }}"
+                            class="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500 outline-none">
+                        {% endif %}
+                    </div>
+                    {% endmacro %}
+
+                    {% set ph_visible = placeholders | reject('equalto', 'ref_number') | list %}
+                    {% if ph_visible %}
+                        {% set emp_keys = ['current_date', 'salutation', 'employee_name', 'employee_first_name', 'designation', 'department', 'employment_type', 'zone_name', 'joining_date', 'last_working_day', 'employee_address'] %}
+                        {% set comp_keys = ['currency_symbol', 'basic_salary', 'basic_salary_annual', 'hra', 'hra_annual', 'special_allowance', 'special_allowance_annual', 'net_fixed_salary', 'net_fixed_salary_annual', 'retention_gratuity', 'retention_gratuity_annual', 'gross_salary', 'gross_salary_annual', 'pf_employee_contribution', 'pf_employee_contribution_annual', 'total_deductions', 'total_deductions_annual', 'take_home_salary', 'take_home_salary_annual'] %}
+                        {% set hr_comp_keys = ['assigned_hr_name', 'assigned_hr_designation', 'assigned_hr_phone', 'assigned_hr_email', 'company_name', 'company_phone', 'company_email', 'company_website', 'company_address'] %}
+
+                        {% set emp_fields = [] %}
+                        {% for k in emp_keys %}{% if k in ph_visible %}{% set _ = emp_fields.append(k) %}{% endif %}{% endfor %}
+                        {% set comp_fields = [] %}
+                        {% for k in comp_keys %}{% if k in ph_visible %}{% set _ = comp_fields.append(k) %}{% endif %}{% endfor %}
+                        {% set hr_comp_fields = [] %}
+                        {% for k in hr_comp_keys %}{% if k in ph_visible %}{% set _ = hr_comp_fields.append(k) %}{% endif %}{% endfor %}
+                        {% set known_grouped = emp_keys + comp_keys + hr_comp_keys %}
+                        {% set other_fields = [] %}
+                        {% for k in ph_visible %}{% if k not in known_grouped %}{% set _ = other_fields.append(k) %}{% endif %}{% endfor %}
+
+                        {% if emp_fields %}
+                        <div class="space-y-3">
+                            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1">Employee &amp; Role Details</div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {% for ph in emp_fields %}{{ render_ph_field(ph) }}{% endfor %}
+                            </div>
+                        </div>
+                        {% endif %}
+
+                        {% if comp_fields %}
+                        <div class="space-y-3">
+                            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1">Compensation (Monthly &amp; Annual)</div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {% for ph in comp_fields %}{{ render_ph_field(ph) }}{% endfor %}
+                            </div>
+                        </div>
+                        {% endif %}
+
+                        {% if hr_comp_fields %}
+                        <div class="space-y-3">
+                            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1">HR &amp; Company Details</div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {% for ph in hr_comp_fields %}{{ render_ph_field(ph) }}{% endfor %}
+                            </div>
+                        </div>
+                        {% endif %}
+
+                        {% if other_fields %}
+                        <div class="space-y-3">
+                            <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 pb-1">Letter-Specific &amp; Custom Fields</div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                                {% for ph in other_fields %}{{ render_ph_field(ph) }}{% endfor %}
+                            </div>
+                        </div>
+                        {% endif %}
+                    {% else %}
+                    <p class="text-xs text-slate-500">No placeholders detected in this template. Switch to <strong>2. Edit Paragraphs / Add Lines</strong> to edit text directly inside your <code class="px-1 bg-slate-100 rounded">.docx</code>.</p>
+                    {% endif %}
+                </div>
+
+                <!-- PANEL 2: Continuous Word-Like Sheet Editor (No Separate Boxes) -->
+                <div id="panelCustomBody" class="hidden bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                        <div>
+                            <h3 class="text-sm font-bold text-slate-900">Edit Document Text (Continuous Page)</h3>
+                            <p class="text-[11px] text-slate-500">Boldness and Word fonts are preserved. Click anywhere to edit or press Enter for new lines.</p>
+                        </div>
+                        <div class="flex items-center gap-1">
+                            <button type="button" onmousedown="event.preventDefault(); execDocFmt('bold')"
+                                class="px-2.5 py-1 text-xs font-extrabold border border-slate-200 rounded-lg bg-slate-50 hover:bg-teal-50 hover:text-teal-800" title="Bold">B</button>
+                            <button type="button" onmousedown="event.preventDefault(); execDocFmt('italic')"
+                                class="px-2.5 py-1 text-xs italic font-semibold border border-slate-200 rounded-lg bg-slate-50 hover:bg-teal-50 hover:text-teal-800" title="Italic">I</button>
+                            <button type="button" onmousedown="event.preventDefault(); execDocFmt('underline')"
+                                class="px-2.5 py-1 text-xs underline font-semibold border border-slate-200 rounded-lg bg-slate-50 hover:bg-teal-50 hover:text-teal-800" title="Underline">U</button>
+                            <button type="button" onmousedown="event.preventDefault(); toggleBulletOnSelection()"
+                                class="px-2.5 py-1 text-xs font-semibold border border-slate-200 rounded-lg bg-slate-50 hover:bg-teal-50 hover:text-teal-800" title="Toggle Bullet">• Bullet</button>
+                        </div>
+                    </div>
+                    <div class="bg-slate-100/80 p-3 sm:p-4 rounded-xl border border-slate-200/80">
+                        <div id="continuousDocEditor" contenteditable="true"
+                            class="bg-white shadow-xs border border-slate-200 rounded-lg p-6 min-h-[420px] text-[13px] text-slate-800 leading-relaxed focus:outline-none focus:ring-2 focus:ring-teal-500/20">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Optional: Upload Edited .docx from Microsoft Word -->
+                <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 sm:p-5 space-y-2.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <h3 class="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                            <i data-lucide="file-up" class="w-4 h-4 text-teal-600"></i>
+                            Edited in Microsoft Word? Upload .docx Directly (Optional)
+                        </h3>
+                        <button type="button" id="clearEditedDocxBtn" onclick="clearEditedDocx()" class="hidden text-[11px] font-bold text-rose-600 hover:underline">
+                            Clear File
+                        </button>
+                    </div>
+                    <p class="text-[11px] text-slate-500">Click <strong>Download DOCX</strong>, edit directly in Microsoft Word, and select the saved <code class="px-1 bg-slate-100 rounded">.docx</code> here—HRMS will preview &amp; issue your exact Word file as PDF.</p>
+                    <input type="file" id="editedDocxFileInput" name="edited_docx_file" accept=".docx" onchange="onEditedDocxSelected()"
+                        class="w-full text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-teal-50 file:text-teal-700 hover:file:bg-teal-100">
+                </div>
+
+                <!-- Email Delivery Options -->
+                <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 space-y-3">
+                    <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+                        <i data-lucide="mail" class="w-4 h-4 text-teal-600"></i>
+                        Email Delivery on Finalize &amp; Issue
+                    </h3>
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50/50 cursor-pointer">
+                            <input type="checkbox" name="recipient_work_email" value="{{ work_email }}" {% if work_email %}checked{% else %}disabled{% endif %}
+                                class="w-4 h-4 text-teal-600 rounded border-slate-300">
+                            <div class="min-w-0">
+                                <div class="text-xs font-bold text-slate-800">Work Email</div>
+                                <div class="text-[11px] text-slate-500 truncate">{{ work_email or 'Not set' }}</div>
+                            </div>
+                        </label>
+                        <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50/50 cursor-pointer">
+                            <input type="checkbox" name="recipient_personal_email" value="{{ personal_email }}" {% if personal_email %}checked{% else %}disabled{% endif %}
+                                class="w-4 h-4 text-teal-600 rounded border-slate-300">
+                            <div class="min-w-0">
+                                <div class="text-xs font-bold text-slate-800">Personal Email</div>
+                                <div class="text-[11px] text-slate-500 truncate">{{ personal_email or 'Not set' }}</div>
+                            </div>
+                        </label>
+                        <div>
+                            <label class="block text-[11px] font-semibold text-slate-700 mb-1">Additional Email</label>
+                            <input type="email" name="recipient_extra_email" placeholder="cc@example.com"
+                                class="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-xl focus:border-teal-500 outline-none">
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Action Buttons -->
+                <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 flex flex-wrap items-center justify-between gap-2.5">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="submit" formaction="/employees/{{ employee.id }}/letters/preview"
+                            onclick="document.getElementById('outputFormatInput').value='docx'; syncParagraphPayload();"
+                            class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition-colors inline-flex items-center gap-1.5">
+                            <i data-lucide="file-text" class="w-4 h-4"></i>
+                            Download DOCX
+                        </button>
+                        <button type="submit" formaction="/employees/{{ employee.id }}/letters/preview" formtarget="_blank"
+                            onclick="document.getElementById('outputFormatInput').value='pdf'; syncParagraphPayload();"
+                            class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-xl transition-colors inline-flex items-center gap-1.5">
+                            <i data-lucide="external-link" class="w-4 h-4"></i>
+                            Open PDF Tab
+                        </button>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="submit" formaction="/employees/{{ employee.id }}/letters/save-draft"
+                            onclick="syncParagraphPayload();"
+                            class="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold rounded-xl transition-colors inline-flex items-center gap-1.5">
+                            <i data-lucide="save" class="w-4 h-4"></i>
+                            Save Draft
+                        </button>
+                        <button type="submit" formaction="/employees/{{ employee.id }}/letters/issue"
+                            onclick="syncParagraphPayload(); return confirm('Finalize this letter, save it to {{ employee.name }}\'s Documents, send emails, and notify the employee?');"
+                            class="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold rounded-xl shadow-xs transition-colors inline-flex items-center gap-1.5">
+                            <i data-lucide="send" class="w-4 h-4"></i>
+                            Finalize, Save &amp; Email PDF
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RIGHT COLUMN: Live Embedded PDF Preview (6 cols) -->
+            <div class="lg:col-span-6 bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+                <div class="px-4 py-3 border-b border-slate-100 flex items-center justify-between bg-slate-50/70">
+                    <div class="flex items-center gap-2">
+                        <i data-lucide="eye" class="w-4 h-4 text-teal-700"></i>
+                        <span class="text-xs font-bold text-slate-800">Live .docx → PDF Preview (Exact Layout)</span>
+                    </div>
+                    <span id="previewStatusBadge" class="text-[11px] font-semibold text-slate-500">Loading...</span>
+                </div>
+                <div id="previewErrorBox" class="hidden m-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700"></div>
+                <div class="relative bg-slate-200/70" style="height: 1050px;">
+                    <iframe id="pdfPreviewFrame" class="w-full h-full border-0" title="Live Letter PDF Preview"></iframe>
+                </div>
+            </div>
+
+        </div>
+    </form>
+</div>
+
+<script>
+    const initialParagraphItems = {{ initial_paragraphs|tojson }};
+    let editorInitialized = false;
+    let currentBlobUrl = null;
+
+    function execDocFmt(cmd) {
+        document.getElementById('continuousDocEditor').focus();
+        document.execCommand(cmd, false, null);
+    }
+
+    function _applyVisualBullet(el, isBullet) {
+        if (!el || el.tagName === 'TABLE') return;
+        if (isBullet) {
+            el.dataset.isBullet = '1';
+            el.style.paddingLeft = '18px';
+            el.style.position = 'relative';
+            if (!el.classList.contains('doc-bullet-item')) {
+                el.classList.add('doc-bullet-item');
+            }
+        } else {
+            el.dataset.isBullet = '0';
+            el.style.paddingLeft = '';
+            el.style.position = '';
+            el.classList.remove('doc-bullet-item');
+        }
+    }
+
+    function toggleBulletOnSelection() {
+        const container = document.getElementById('continuousDocEditor');
+        container.focus();
+        const sel = window.getSelection();
+        if (!sel || sel.rangeCount === 0) return;
+        let node = sel.anchorNode;
+        while (node && node.parentNode !== container) {
+            node = node.parentNode;
+        }
+        if (node && node.parentNode === container && node.tagName !== 'TABLE') {
+            const currentlyBullet = node.dataset.isBullet === '1';
+            _applyVisualBullet(node, !currentlyBullet);
+        }
+    }
+
+    function _appendRunsToNode(target, runs, fallbackText) {
+        if (Array.isArray(runs) && runs.length > 0) {
+            runs.forEach((r) => {
+                if (r.text === '\n') {
+                    target.appendChild(document.createElement('br'));
+                    return;
+                }
+                let node = document.createTextNode(r.text || '');
+                if (r.underline) {
+                    const u = document.createElement('u');
+                    u.appendChild(node);
+                    node = u;
+                }
+                if (r.italic) {
+                    const em = document.createElement('em');
+                    em.appendChild(node);
+                    node = em;
+                }
+                if (r.bold) {
+                    const strong = document.createElement('strong');
+                    strong.appendChild(node);
+                    node = strong;
+                }
+                target.appendChild(node);
+            });
+        } else if (fallbackText && fallbackText.trim() !== '') {
+            target.textContent = fallbackText;
+        } else {
+            target.innerHTML = '<br>';
+        }
+    }
+
+    function initContinuousEditor() {
+        if (editorInitialized) return;
+        const container = document.getElementById('continuousDocEditor');
+        container.innerHTML = '';
+        initialParagraphItems.forEach((item) => {
+            if (item.deleted) return;
+            if (item.type === 'table') {
+                const tbl = document.createElement('table');
+                tbl.dataset.tblIdx = String(item.tbl_idx);
+                tbl.style.width = '100%';
+                tbl.style.borderCollapse = 'collapse';
+                tbl.style.margin = '10px 0';
+                tbl.style.fontSize = '12px';
+                const tbody = document.createElement('tbody');
+                (item.rows || []).forEach((rowCells, rIdx) => {
+                    const tr = document.createElement('tr');
+                    rowCells.forEach((cell) => {
+                        const td = document.createElement('td');
+                        td.style.border = '1px solid #cbd5e1';
+                        td.style.padding = '5px 8px';
+                        td.style.verticalAlign = 'top';
+                        if (rIdx === 0) td.style.backgroundColor = '#f8fafc';
+                        if (cell.has_media && !(cell.text || '').trim()) {
+                            td.contentEditable = 'false';
+                            td.innerHTML = '<span style="font-size:11px;color:#0f766e;background:#f0fdfa;padding:2px 6px;border-radius:4px;border:1px solid #99f6e4;">[Logo / Graphic Preserved]</span>';
+                        } else {
+                            _appendRunsToNode(td, cell.runs, cell.text);
+                        }
+                        tr.appendChild(td);
+                    });
+                    tbody.appendChild(tr);
+                });
+                tbl.appendChild(tbody);
+                container.appendChild(tbl);
+                return;
+            }
+            const p = document.createElement('p');
+            p.style.margin = '0 0 2px 0';
+            p.style.minHeight = '1.35em';
+            if (item.idx !== null && item.idx !== undefined) {
+                p.dataset.origIdx = String(item.idx);
+            }
+            if (item.is_bullet) {
+                _applyVisualBullet(p, true);
+            }
+            if (item.has_media && !(item.text || '').trim()) {
+                p.contentEditable = 'false';
+                p.innerHTML = '<span style="font-size:11px;color:#0f766e;background:#f0fdfa;padding:2px 6px;border-radius:4px;border:1px solid #99f6e4;">[Logo / Graphic Preserved]</span>';
+            } else {
+                _appendRunsToNode(p, item.runs, item.text);
+            }
+            container.appendChild(p);
+        });
+        editorInitialized = true;
+    }
+
+    function _extractDomRuns(el) {
+        const out = [];
+        function walk(node, fmt) {
+            if (node.nodeType === Node.TEXT_NODE) {
+                const txt = (node.nodeValue || '').replace(/\u00a0/g, ' ').replace(/\r?\n/g, '');
+                if (!txt) return;
+                const last = out[out.length - 1];
+                if (last && last.bold === fmt.bold && last.italic === fmt.italic && last.underline === fmt.underline) {
+                    last.text += txt;
+                } else {
+                    out.push({ text: txt, bold: fmt.bold, italic: fmt.italic, underline: fmt.underline });
+                }
+                return;
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE) return;
+            const tag = node.tagName.toUpperCase();
+            if (tag === 'BR') return;
+            const nextFmt = {
+                bold: fmt.bold || tag === 'B' || tag === 'STRONG' || (node.style && (node.style.fontWeight === 'bold' || parseInt(node.style.fontWeight, 10) >= 600)),
+                italic: fmt.italic || tag === 'I' || tag === 'EM' || (node.style && node.style.fontStyle === 'italic'),
+                underline: fmt.underline || tag === 'U' || (node.style && node.style.textDecoration && node.style.textDecoration.includes('underline')),
+            };
+            Array.from(node.childNodes).forEach((child) => walk(child, nextFmt));
+        }
+        walk(el, { bold: false, italic: false, underline: false });
+        return out;
+    }
+
+    function syncParagraphPayload() {
+        const useCustom = document.getElementById('useCustomBodyInput').value === '1';
+        if (!useCustom || !editorInitialized) {
+            document.getElementById('customBodyHtmlInput').value = JSON.stringify(initialParagraphItems);
+            return;
+        }
+        const container = document.getElementById('continuousDocEditor');
+        const result = [];
+        const seenOrig = new Set();
+
+        Array.from(container.children).forEach((el) => {
+            if (el.tagName && el.tagName.toUpperCase() === 'TABLE') {
+                const tblIdx = parseInt(el.dataset.tblIdx || '0', 10);
+                const rows = Array.from(el.rows).map((tr) =>
+                    Array.from(tr.cells).map((td) => {
+                        const runs = _extractDomRuns(td);
+                        return { text: runs.map((r) => r.text).join('').trimEnd(), runs };
+                    })
+                );
+                result.push({ type: 'table', tbl_idx: tblIdx, rows });
+                return;
+            }
+            const runs = _extractDomRuns(el);
+            const text = runs.map((r) => r.text).join('').trimEnd();
+            const origRaw = el.dataset ? el.dataset.origIdx : undefined;
+            const isBullet = el.dataset && el.dataset.isBullet === '1';
+            if (origRaw !== undefined && origRaw !== '') {
+                const idx = parseInt(origRaw, 10);
+                seenOrig.add(idx);
+                result.push({ type: 'paragraph', idx, text, runs, is_bullet: isBullet });
+            } else {
+                result.push({ type: 'paragraph', idx: null, text, runs, is_bullet: isBullet });
+            }
+        });
+
+        initialParagraphItems.forEach((item) => {
+            if (item.type !== 'table' && item.idx !== null && item.idx !== undefined && !seenOrig.has(item.idx)) {
+                result.push({ type: 'paragraph', idx: item.idx, deleted: true, text: '', runs: [] });
+            }
+        });
+
+        document.getElementById('customBodyHtmlInput').value = JSON.stringify(result);
+    }
+
+    function onEditedDocxSelected() {
+        const inp = document.getElementById('editedDocxFileInput');
+        const btn = document.getElementById('clearEditedDocxBtn');
+        if (inp.files && inp.files.length > 0) {
+            btn.classList.remove('hidden');
+            refreshLivePdfPreview();
+        } else {
+            btn.classList.add('hidden');
+        }
+    }
+
+    function clearEditedDocx() {
+        const inp = document.getElementById('editedDocxFileInput');
+        inp.value = '';
+        document.getElementById('clearEditedDocxBtn').classList.add('hidden');
+        refreshLivePdfPreview();
+    }
+
+    function setEditorMode(useCustom) {
+        document.getElementById('useCustomBodyInput').value = useCustom ? '1' : '0';
+        const p1 = document.getElementById('panelPlaceholders');
+        const p2 = document.getElementById('panelCustomBody');
+        const b1 = document.getElementById('btnModePlaceholders');
+        const b2 = document.getElementById('btnModeCustomBody');
+
+        if (useCustom) {
+            p1.classList.add('hidden');
+            p2.classList.remove('hidden');
+            b2.classList.add('bg-white', 'text-teal-700', 'shadow-xs');
+            b1.classList.remove('bg-white', 'text-teal-700', 'shadow-xs');
+            b1.classList.add('text-slate-600');
+            initContinuousEditor();
+        } else {
+            p2.classList.add('hidden');
+            p1.classList.remove('hidden');
+            b1.classList.add('bg-white', 'text-teal-700', 'shadow-xs');
+            b2.classList.remove('bg-white', 'text-teal-700', 'shadow-xs');
+            b2.classList.add('text-slate-600');
+        }
+    }
+
+    let previewAbortController = null;
+
+    async function refreshLivePdfPreview() {
+        syncParagraphPayload();
+        document.getElementById('outputFormatInput').value = 'pdf';
+        const badge = document.getElementById('previewStatusBadge');
+        const errBox = document.getElementById('previewErrorBox');
+        const frame = document.getElementById('pdfPreviewFrame');
+
+        if (previewAbortController) {
+            previewAbortController.abort();
+        }
+        previewAbortController = new AbortController();
+
+        badge.textContent = 'Rendering PDF...';
+        errBox.classList.add('hidden');
+
+        try {
+            const form = document.getElementById('letterBuilderForm');
+            const formData = new FormData(form);
+            const resp = await fetch('/employees/{{ employee.id }}/letters/preview', {
+                method: 'POST',
+                body: formData,
+                signal: previewAbortController.signal,
+            });
+            const ct = (resp.headers.get('content-type') || '').toLowerCase();
+            if (!resp.ok || !ct.includes('application/pdf')) {
+                const errJson = await resp.json().catch(() => ({}));
+                throw new Error(errJson.detail || `Preview failed (${resp.status})`);
+            }
+            const blob = await resp.blob();
+            if (currentBlobUrl) URL.revokeObjectURL(currentBlobUrl);
+            currentBlobUrl = URL.createObjectURL(blob);
+            frame.src = currentBlobUrl + '#toolbar=1&navpanes=0';
+            badge.textContent = 'Up to date';
+        } catch (err) {
+            if (err && err.name === 'AbortError') return;
+            badge.textContent = 'Preview error';
+            errBox.textContent = err.message;
+            errBox.classList.remove('hidden');
+        }
+    }
+
+    function _parseNum(name) {
+        const el = document.querySelector(`[name="ph__${name}"]`);
+        if (!el) return null;
+        const n = parseFloat((el.value || '').replace(/,/g, '').trim());
+        return isNaN(n) ? 0 : n;
+    }
+
+    function _setFmt(name, val) {
+        const el = document.querySelector(`[name="ph__${name}"]`);
+        if (!el) return;
+        el.value = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 }).format(Math.round(val));
+    }
+
+    function setupSalaryAutoCalc() {
+        const monthlyDrivers = [
+            'basic_salary',
+            'hra',
+            'special_allowance',
+            'retention_gratuity',
+            'pf_employee_contribution',
+        ];
+        const recalc = (changedKey) => {
+            const basic = _parseNum('basic_salary') ?? 0;
+            const hra = _parseNum('hra') ?? 0;
+            const special = _parseNum('special_allowance') ?? 0;
+            let gratuity = _parseNum('retention_gratuity');
+            if (changedKey === 'basic_salary' && document.querySelector('[name="ph__retention_gratuity"]')) {
+                gratuity = basic > 0 ? Math.round((basic * 15) / 312) : 0;
+                _setFmt('retention_gratuity', gratuity);
+            }
+            gratuity = gratuity ?? (basic > 0 ? Math.round((basic * 15) / 312) : 0);
+
+            const pf = _parseNum('pf_employee_contribution') ?? 0;
+            const netFixed = basic + hra + special;
+            const grossCtc = netFixed + gratuity;
+            const totalDed = pf;
+            const takeHome = Math.max(0, netFixed - totalDed);
+
+            _setFmt('basic_salary_annual', basic * 12);
+            _setFmt('hra_annual', hra * 12);
+            _setFmt('special_allowance_annual', special * 12);
+            _setFmt('net_fixed_salary', netFixed);
+            _setFmt('net_fixed_salary_annual', netFixed * 12);
+            _setFmt('retention_gratuity_annual', gratuity * 12);
+            _setFmt('gross_salary', grossCtc);
+            _setFmt('gross_salary_annual', grossCtc * 12);
+            _setFmt('pf_employee_contribution_annual', pf * 12);
+            _setFmt('total_deductions', totalDed);
+            _setFmt('total_deductions_annual', totalDed * 12);
+            _setFmt('take_home_salary', takeHome);
+            _setFmt('take_home_salary_annual', takeHome * 12);
+        };
+
+        monthlyDrivers.forEach((key) => {
+            const el = document.querySelector(`[name="ph__${key}"]`);
+            if (el) {
+                el.addEventListener('input', () => recalc(key));
+            }
+        });
+    }
+
+    setEditorMode({{ 'true' if use_custom_body else 'false' }});
+    document.addEventListener('DOMContentLoaded', () => {
+        setupSalaryAutoCalc();
+        refreshLivePdfPreview();
+    });
+</script>
+{% endblock %}

@@ -48,6 +48,7 @@
         select.style.width = '1px';
         select.style.height = '1px';
 
+        if (!select.parentNode) return;
         select.parentNode.insertBefore(wrapper, select);
         wrapper.appendChild(select);
 
@@ -151,12 +152,10 @@
                 optCard.appendChild(infoCol);
 
                 // Checkmark for selected item (clean, no boxed text)
-                if (opt.selected) {
-                    const check = document.createElement('span');
-                    check.className = 'text-teal-600 shrink-0 ml-2';
-                    check.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
-                    optCard.appendChild(check);
-                }
+                const check = document.createElement('span');
+                check.className = `custom-select-check text-teal-600 shrink-0 ml-2 ${opt.selected ? '' : 'hidden'}`.trim();
+                check.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+                optCard.appendChild(check);
 
                 optCard.addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -190,14 +189,20 @@
                 triggerSubtitle.classList.add('hidden');
             }
 
-            // Update active state on option cards
+            // Update active state & checkmark on option cards
             optionsContainer.querySelectorAll('.custom-select-option').forEach(card => {
+                const titleEl = card.querySelector('p');
+                const checkEl = card.querySelector('.custom-select-check');
                 if (card.dataset.value === select.value) {
                     card.classList.add('bg-teal-50/80');
-                    card.querySelector('p')?.classList.add('text-teal-900');
+                    titleEl?.classList.add('text-teal-900');
+                    titleEl?.classList.remove('text-slate-900');
+                    checkEl?.classList.remove('hidden');
                 } else {
                     card.classList.remove('bg-teal-50/80');
-                    card.querySelector('p')?.classList.remove('text-teal-900');
+                    titleEl?.classList.remove('text-teal-900');
+                    titleEl?.classList.add('text-slate-900');
+                    checkEl?.classList.add('hidden');
                 }
             });
 
@@ -214,14 +219,9 @@
             select.value = val;
             updateTrigger();
 
-            // Dispatch standard events for forms and HTMX
+            // Dispatch standard events for forms and HTMX (avoid duplicate htmx.trigger which races swaps)
             select.dispatchEvent(new Event('input', { bubbles: true }));
             select.dispatchEvent(new Event('change', { bubbles: true }));
-
-            // Explicitly notify HTMX if present
-            if (window.htmx && typeof window.htmx.trigger === 'function') {
-                window.htmx.trigger(select, 'change');
-            }
 
             // Trigger onchange if specified directly on the element
             if (typeof select.onchange === 'function') {
@@ -240,6 +240,7 @@
                 }
             });
 
+            updateTrigger();
             menu.classList.remove('hidden');
             chevron.style.transform = 'rotate(180deg)';
             trigger.classList.add('border-teal-600', 'ring-2', 'ring-teal-600/20');
@@ -323,13 +324,16 @@
         select.addEventListener('change', () => {
             updateTrigger();
         });
+        select.addEventListener('custom-select:sync', () => {
+            updateTrigger();
+        });
 
         // Observe options changes (e.g. cascading selects or dynamically loaded options)
         const observer = new MutationObserver(() => {
             renderOptions();
             updateTrigger();
         });
-        observer.observe(select, { childList: true, subtree: true, attributes: true });
+        observer.observe(select, { childList: true, subtree: true, attributes: true, attributeFilter: ['disabled'] });
 
         // Initial render
         renderOptions();

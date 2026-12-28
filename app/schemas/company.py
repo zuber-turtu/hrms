@@ -57,3 +57,13 @@ class CompanyProfileOut(CompanyProfileBase):
 
     class Config:
         from_attributes = True
+
+
+class CompanyPublicOut(BaseModel):
+    name: Optional[str] = "HRMS Portal"
+    tagline: Optional[str] = "Workforce Management System"
+    logo_url: Optional[str] = None
+    support_email: Optional[str] = None
+
+    class Config:
+        from_attributes = True

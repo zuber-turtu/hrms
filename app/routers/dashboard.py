@@ -32,15 +32,17 @@ async def dashboard(
     
     stats = {}
     recent_attendances = []
+    unassigned_zone_notice = (
+        current_user.role in ['hr', 'hr_admin']
+        and getattr(current_user, "hr_zone_scope", "all") == "zone_only"
+        and not current_user.zone_id
+    )
     if current_user.role in ['super_admin', 'admin', 'hr', 'hr_admin']:
-        hr_zone_restricted = (
-            current_user.role in ['hr', 'hr_admin']
-            and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only"
-            and current_user.zone_id is not None
-        )
+        from app.utils.permissions import apply_subordinate_scope_filter
+
         emp_q = db.query(Employee).filter(Employee.is_active == True, Employee.role != 'super_admin')
-        if hr_zone_restricted:
-            emp_q = emp_q.filter(Employee.zone_id == current_user.zone_id)
+        if current_user.role in ['hr', 'hr_admin']:
+            emp_q = apply_subordinate_scope_filter(emp_q, current_user, Employee)
         stats['total_employees'] = emp_q.count()
 
         att_q = (
@@ -52,13 +54,13 @@ async def dashboard(
                 Attendance.check_in.isnot(None)
             )
         )
-        if hr_zone_restricted:
-            att_q = att_q.filter(Employee.zone_id == current_user.zone_id)
+        if current_user.role in ['hr', 'hr_admin']:
+            att_q = apply_subordinate_scope_filter(att_q, current_user, Employee)
         stats['present_today'] = att_q.count()
 
-        doc_q = db.query(EmployeeDocument).filter(EmployeeDocument.status == 'pending')
-        if hr_zone_restricted:
-            doc_q = doc_q.join(Employee, EmployeeDocument.employee_id == Employee.id).filter(Employee.zone_id == current_user.zone_id)
+        doc_q = db.query(EmployeeDocument).join(Employee, EmployeeDocument.employee_id == Employee.id).filter(EmployeeDocument.status == 'pending')
+        if current_user.role in ['hr', 'hr_admin']:
+            doc_q = apply_subordinate_scope_filter(doc_q, current_user, Employee)
         stats['pending_docs'] = doc_q.count()
 
         stats['draft_payslips'] = db.query(Payslip).filter(
@@ -73,15 +75,15 @@ async def dashboard(
                 Attendance.date == today
             )
         )
-        if hr_zone_restricted:
-            rec_att_q = rec_att_q.filter(Employee.zone_id == current_user.zone_id)
+        if current_user.role in ['hr', 'hr_admin']:
+            rec_att_q = apply_subordinate_scope_filter(rec_att_q, current_user, Employee)
         recent_attendances = (
             rec_att_q.order_by(Attendance.check_in.desc())
             .limit(5)
             .all()
         )
     else:
-        # For regular employee, get personal monthly attendance count & latest payslip
+        # For manager/employee, get personal monthly attendance count & latest payslip
         stats['my_present_days'] = db.query(Attendance).filter(
             Attendance.employee_id == current_user.id,
             Attendance.date >= today.replace(day=1),
@@ -95,6 +97,33 @@ async def dashboard(
             Payslip.employee_id == current_user.id
         ).order_by(Payslip.year.desc(), Payslip.month.desc()).first()
 
+        if current_user.role == 'manager':
+            from app.utils.permissions import apply_subordinate_scope_filter
+            from app.models.leave import LeaveApplication, WfhRequest
+
+            stats['team_count'] = apply_subordinate_scope_filter(
+                db.query(Employee).filter(Employee.is_active == True, Employee.id != current_user.id),
+                current_user,
+                Employee,
+            ).count()
+            pend_lv = apply_subordinate_scope_filter(
+                db.query(LeaveApplication).join(Employee, LeaveApplication.employee_id == Employee.id).filter(
+                    LeaveApplication.status == 'pending',
+                    LeaveApplication.employee_id != current_user.id,
+                ),
+                current_user,
+                Employee,
+            ).count()
+            pend_wfh = apply_subordinate_scope_filter(
+                db.query(WfhRequest).join(Employee, WfhRequest.employee_id == Employee.id).filter(
+                    WfhRequest.status == 'pending',
+                    WfhRequest.employee_id != current_user.id,
+                ),
+                current_user,
+                Employee,
+            ).count()
+            stats['pending_approvals'] = pend_lv + pend_wfh
+
     return templates.TemplateResponse(
         request, 
         "dashboard/dashboard.html", 
@@ -103,6 +132,7 @@ async def dashboard(
             "attendance_today": attendance_today,
             "stats": stats,
             "recent_attendances": recent_attendances,
+            "unassigned_zone_notice": unassigned_zone_notice,
             "today": today
         }
     )

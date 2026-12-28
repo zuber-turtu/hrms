@@ -18,6 +18,7 @@ from app.services.email_service import (
     send_password_changed_notification_email,
 )
 from app.utils.timezone import get_ist_now
+from app.utils.password_policy import validate_password_strength
 
 router = APIRouter()
 
@@ -137,11 +138,12 @@ async def change_password(
             {"user": current_user, "error": "Your current password is incorrect. If you forgot your password, please use the Email Verification link below."}
         )
 
-    if len(new_password) < 6:
+    pw_err = validate_password_strength(new_password)
+    if pw_err:
         return templates.TemplateResponse(
-            request, 
-            "auth/change_password.html", 
-            {"user": current_user, "error": "New password must be at least 6 characters long."}
+            request,
+            "auth/change_password.html",
+            {"user": current_user, "error": pw_err},
         )
 
     if confirm_password is not None and new_password != confirm_password:
@@ -317,7 +319,8 @@ async def reset_password(
     if user.reset_token_expiry and datetime.utcnow() > user.reset_token_expiry:
         return RedirectResponse(url="/forgot-password?error=This+password+reset+link+has+expired.+Please+request+a+new+one.", status_code=303)
 
-    if len(new_password) < 6:
+    pw_err = validate_password_strength(new_password)
+    if pw_err:
         return templates.TemplateResponse(
             request=request,
             name="auth/reset_password.html",
@@ -325,8 +328,8 @@ async def reset_password(
                 "token": clean_token,
                 "employee_name": user.name,
                 "employee_email": user.email,
-                "error": "Password must be at least 6 characters long.",
-            }
+                "error": pw_err,
+            },
         )
 
     if new_password != confirm_password:

@@ -19,8 +19,9 @@ from app.schemas.document import (
 )
 from app.dependencies import require_auth, RoleChecker
 from app.services.storage import get_storage_provider
+from app.services.notification_service import notify_document_event
 from app.utils.timezone import get_ist_now
-from app.utils.permissions import assert_can_manage_employee
+from app.utils.permissions import assert_can_manage_employee, can_manage_employee, can_access_subordinate
 
 router = APIRouter(prefix="/documents", tags=["Documents & KYC"])
 
@@ -36,15 +37,16 @@ def slugify(text: str) -> str:
 
 
 def check_document_access(document: EmployeeDocument, current_user: Employee):
-    if current_user.role in ["super_admin", "admin", "hr", "hr_admin"] or getattr(current_user, "is_super_admin", False):
-        return True
     if document.employee_id == current_user.id:
         return True
-    if current_user.role == "manager":
-        emp = document.employee
-        if emp and emp.department_id == current_user.department_id and emp.role not in ["super_admin", "admin", "hr", "hr_admin"]:
-            return True
-    return False
+    if current_user.role == "super_admin" or getattr(current_user, "is_super_admin", False):
+        return True
+    if current_user.role not in ["admin", "hr", "hr_admin"]:
+        return False
+    emp = document.employee
+    if not emp:
+        return False
+    return can_access_subordinate(current_user, emp)
 
 
 # =========================================================================
@@ -156,11 +158,10 @@ async def api_get_employee_documents(
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
 
-    is_hr = current_user.role in ["super_admin", "admin", "hr", "hr_admin"] or getattr(current_user, "is_super_admin", False)
     is_self = current_user.id == emp_id
-    is_manager = current_user.role == "manager" and employee.department_id == current_user.department_id
+    is_hr_or_admin = current_user.role in ["super_admin", "admin", "hr", "hr_admin"] or getattr(current_user, "is_super_admin", False)
 
-    if not is_self and not is_hr and not is_manager:
+    if not is_self and (not is_hr_or_admin or not can_access_subordinate(current_user, employee)):
         raise HTTPException(status_code=403, detail="Access denied")
 
     docs = db.query(EmployeeDocument).filter(EmployeeDocument.employee_id == emp_id).all()
@@ -185,6 +186,8 @@ async def api_upload_employee_document(
     is_self = current_user.id == emp_id
     if not is_self and not is_hr:
         raise HTTPException(status_code=403, detail="Operation not permitted")
+    if not is_self:
+        assert_can_manage_employee(current_user, employee, "upload documents for")
 
     doc_type = None
     if document_type_id and document_type_id > 0:
@@ -288,8 +291,113 @@ async def api_upload_employee_document(
     )
     db.add(audit)
     db.commit()
+    if not is_hr:
+        notify_document_event(db, employee, doc_record.title, "uploaded")
 
     return doc_record
+
+
+@router.get("/compliance-summary", response_model=DocumentComplianceSummaryOut)
+async def api_compliance_summary(
+    db: Session = Depends(get_db),
+    current_user: Employee = Depends(allow_hr_admin),
+):
+    """Summary of company-wide document compliance rate scoped by RBAC."""
+    is_super = current_user.role == "super_admin" or getattr(current_user, "is_super_admin", False)
+    all_active = db.query(Employee).filter(Employee.is_active.is_(True), Employee.id != current_user.id).all()
+    if is_super:
+        employees = [e for e in all_active if e.role != "super_admin"]
+    else:
+        employees = [e for e in all_active if can_access_subordinate(current_user, e)]
+
+    emp_ids = [e.id for e in employees]
+    mandatory_types = db.query(DocumentType).filter(DocumentType.is_active.is_(True), DocumentType.is_mandatory.is_(True)).all()
+    mand_count = len(mandatory_types)
+
+    if not emp_ids:
+        return {
+            "total_employees": 0,
+            "fully_compliant_employees": 0,
+            "compliance_rate": 100.0,
+            "total_documents_uploaded": 0,
+            "pending_verifications": 0,
+            "rejected_documents": 0,
+        }
+
+    total_uploaded = db.query(EmployeeDocument).filter(EmployeeDocument.employee_id.in_(emp_ids)).count()
+    pending = db.query(EmployeeDocument).filter(EmployeeDocument.employee_id.in_(emp_ids), EmployeeDocument.status == "pending").count()
+    rejected = db.query(EmployeeDocument).filter(EmployeeDocument.employee_id.in_(emp_ids), EmployeeDocument.status == "rejected").count()
+
+    compliant_count = 0
+    if mand_count == 0:
+        compliant_count = len(employees)
+    else:
+        mand_ids = [t.id for t in mandatory_types]
+        for emp in employees:
+            emp_verified = db.query(EmployeeDocument).filter(
+                EmployeeDocument.employee_id == emp.id,
+                EmployeeDocument.status == "verified",
+                EmployeeDocument.document_type_id.in_(mand_ids)
+            ).count()
+            if emp_verified >= mand_count:
+                compliant_count += 1
+
+    rate = round((compliant_count / len(employees) * 100), 1) if employees else 100.0
+
+    return {
+        "total_employees": len(employees),
+        "fully_compliant_employees": compliant_count,
+        "compliance_rate": rate,
+        "total_documents_uploaded": total_uploaded,
+        "pending_verifications": pending,
+        "rejected_documents": rejected,
+    }
+
+
+@router.get("/team-progress")
+async def api_team_document_progress(
+    db: Session = Depends(get_db),
+    current_user: Employee = Depends(allow_hr_admin),
+):
+    """Returns per-employee uploaded/total configured document counts scoped by RBAC."""
+    is_super = current_user.role == "super_admin" or getattr(current_user, "is_super_admin", False)
+    all_active = db.query(Employee).filter(Employee.is_active.is_(True), Employee.id != current_user.id).all()
+    if is_super:
+        employees = [e for e in all_active if e.role != "super_admin"]
+    else:
+        employees = [e for e in all_active if can_access_subordinate(current_user, e)]
+
+    if not employees:
+        return []
+
+    active_types = db.query(DocumentType).filter(DocumentType.is_active.is_(True)).all()
+    emp_ids = [e.id for e in employees]
+    emp_docs = (
+        db.query(EmployeeDocument.employee_id, EmployeeDocument.document_type_id)
+        .filter(
+            EmployeeDocument.employee_id.in_(emp_ids),
+            EmployeeDocument.document_type_id.isnot(None),
+        )
+        .all()
+    )
+
+    uploaded_by_emp = {}
+    for eid, dt_id in emp_docs:
+        uploaded_by_emp.setdefault(eid, set()).add(dt_id)
+
+    result = []
+    for emp in employees:
+        applicable_ids = {
+            dt.id for dt in active_types if not dt.department_id or dt.department_id == emp.department_id
+        }
+        uploaded_count = len(uploaded_by_emp.get(emp.id, set()) & applicable_ids)
+        result.append({
+            "employee_id": emp.id,
+            "uploaded": uploaded_count,
+            "total": len(applicable_ids),
+        })
+
+    return result
 
 
 # =========================================================================
@@ -383,6 +491,7 @@ async def api_verify_document(
 
     db.commit()
     db.refresh(document)
+    notify_document_event(db, document.employee, document.title, payload.status, document.rejection_reason)
     return document
 
 
@@ -406,48 +515,25 @@ async def api_delete_document(
     if not is_self:
         assert_can_manage_employee(current_user, document.employee, "delete document for")
 
+    # Non-HR employees cannot delete verified documents or HR-issued official letters
+    if not is_hr and document.status == "verified":
+        raise HTTPException(
+            status_code=403,
+            detail="Verified or official HR-issued documents cannot be deleted.",
+        )
+
     storage = get_storage_provider()
     try:
         storage.delete_file(document.file_url)
     except Exception:
         pass
 
+    # Unlink any LetterDraft referencing this EmployeeDocument to avoid FK violations
+    from app.models.letter import LetterDraft
+    db.query(LetterDraft).filter(LetterDraft.issued_document_id == document.id).update(
+        {LetterDraft.issued_document_id: None}, synchronize_session=False
+    )
+
     db.delete(document)
     db.commit()
     return {"message": f"Document '{document.title}' deleted successfully."}
-
-
-@router.get("/compliance-summary", response_model=DocumentComplianceSummaryOut)
-async def api_compliance_summary(
-    db: Session = Depends(get_db),
-    current_user: Employee = Depends(allow_manager_or_hr),
-):
-    """Summary of company-wide document compliance rate."""
-    employees = db.query(Employee).filter(Employee.is_active.is_(True)).all()
-    mandatory_types = db.query(DocumentType).filter(DocumentType.is_active.is_(True), DocumentType.is_mandatory.is_(True)).all()
-    mand_count = len(mandatory_types)
-
-    total_uploaded = db.query(EmployeeDocument).count()
-    pending = db.query(EmployeeDocument).filter(EmployeeDocument.status == "pending").count()
-    rejected = db.query(EmployeeDocument).filter(EmployeeDocument.status == "rejected").count()
-
-    compliant_count = 0
-    for emp in employees:
-        emp_verified = db.query(EmployeeDocument).filter(
-            EmployeeDocument.employee_id == emp.id,
-            EmployeeDocument.status == "verified",
-            EmployeeDocument.document_type_id.in_([t.id for t in mandatory_types])
-        ).count()
-        if emp_verified >= mand_count:
-            compliant_count += 1
-
-    rate = round((compliant_count / len(employees) * 100), 1) if employees else 100.0
-
-    return {
-        "total_employees": len(employees),
-        "fully_compliant_employees": compliant_count,
-        "compliance_rate": rate,
-        "total_documents_uploaded": total_uploaded,
-        "pending_verifications": pending,
-        "rejected_documents": rejected,
-    }
