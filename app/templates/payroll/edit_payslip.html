@@ -24,7 +24,7 @@
                 </span>
                 <span>•</span>
                 <span class="inline-flex items-center font-medium font-mono text-slate-800">
-                    <i data-lucide="clock" class="w-3 h-3 mr-1 text-slate-400"></i> Days Worked: {{ payslip.days_worked
+                    <i data-lucide="clock" class="w-3 h-3 mr-1 text-slate-400"></i> Paid Days: {{ payslip.days_worked
                     }}/{{ payslip.payable_days }}
                 </span>
             </div>
@@ -93,12 +93,11 @@
 
                 <div>
                     <label for="days_worked"
-                        class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Days Worked /
-                        Present <span class="text-rose-500">*</span></label>
+                        class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Paid Days <span class="text-rose-500">*</span></label>
                     <input type="number" step="0.5" id="days_worked" name="days_worked"
                         value="{{ payslip.days_worked }}" min="0" max="31" required
                         class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 text-slate-900 font-mono font-bold focus:bg-white focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
-                    <p class="text-[11px] text-slate-500 mt-1">Number of active verified days</p>
+                    <p class="text-[11px] text-slate-500 mt-1">Attended + Paid Leaves + Week-Offs + Holidays</p>
                 </div>
 
                 <div>
@@ -113,7 +112,7 @@
             </div>
 
             {% if breakdown %}
-            <div class="mt-4 pt-3 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+            <div class="mt-4 pt-3 border-t border-slate-100 grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
                 <div class="px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80">
                     <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">Attended</span>
                     <span class="font-mono font-bold text-slate-900">{{ breakdown.attended_days }} d</span>
@@ -126,6 +125,10 @@
                 <div class="px-3 py-2 rounded-lg bg-teal-50/70 border border-teal-200/80">
                     <span class="text-[10px] font-bold uppercase tracking-wider text-teal-700 block">Week-Offs</span>
                     <span class="font-mono font-bold text-teal-900">{{ breakdown.week_off_days_paid }} d</span>
+                </div>
+                <div class="px-3 py-2 rounded-lg bg-sky-50/70 border border-sky-200/80">
+                    <span class="text-[10px] font-bold uppercase tracking-wider text-sky-700 block">Holidays</span>
+                    <span class="font-mono font-bold text-sky-900">{{ breakdown.holiday_days_paid }} d</span>
                 </div>
                 <div class="px-3 py-2 rounded-lg bg-rose-50/70 border border-rose-200/80">
                     <span class="text-[10px] font-bold uppercase tracking-wider text-rose-700 block">Unpaid (LWP)</span>

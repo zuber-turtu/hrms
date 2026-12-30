@@ -197,6 +197,8 @@ async def api_check_in(
         db.add(audit)
         db.commit()
         notify_leave_work_conflict_on_checkin(db, current_user, today)
+        from app.services.payroll_calculator import refresh_draft_payslip_for_employee
+        refresh_draft_payslip_for_employee(db, current_user.id, today.month, today.year)
 
     return await api_get_attendance_status(db, current_user)
 
@@ -264,6 +266,8 @@ async def api_check_out(
         db.add(audit)
         db.commit()
         notify_leave_work_conflict_on_checkin(db, current_user, today)
+        from app.services.payroll_calculator import refresh_draft_payslip_for_employee
+        refresh_draft_payslip_for_employee(db, current_user.id, today.month, today.year)
 
     return await api_get_attendance_status(db, current_user)
 
@@ -674,5 +678,8 @@ async def api_override_attendance(
     db.add(audit)
     db.commit()
     notify_attendance_override(db, log.employee_id, log.date, current_user.name)
+    if log.date:
+        from app.services.payroll_calculator import refresh_draft_payslip_for_employee
+        refresh_draft_payslip_for_employee(db, log.employee_id, log.date.month, log.date.year)
 
     return {"message": "Attendance record adjusted successfully.", "record_id": log_id}

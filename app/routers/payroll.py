@@ -571,6 +571,13 @@ async def edit_payslip_form(
     if not can_manage_employee(current_user, payslip.employee):
         return flash_redirect(url="/payroll", message="Operation not permitted: You cannot edit payslip for an account of higher or equal role.", category="error")
 
+    if payslip.status == "draft":
+        today = get_ist_today()
+        if (payslip.year, payslip.month) == (today.year, today.month) and payslip.generated_on != today:
+            from app.services.payroll_calculator import refresh_draft_payslip_for_employee
+            if refresh_draft_payslip_for_employee(db, payslip.employee_id, payslip.month, payslip.year):
+                db.refresh(payslip)
+
     breakdown = compute_payroll_breakdown(db, payslip.employee, payslip.month, payslip.year)
     return templates.TemplateResponse(
         request,
@@ -666,6 +673,13 @@ async def view_payslip(
             raise HTTPException(status_code=403, detail="Unauthorized to view payslip of higher or equal corporate tier")
     elif payslip.status == "draft":
         raise HTTPException(status_code=403, detail="Unauthorized to view this payslip (still in draft review)")
+
+    if payslip.status == "draft":
+        today = get_ist_today()
+        if (payslip.year, payslip.month) == (today.year, today.month) and payslip.generated_on != today:
+            from app.services.payroll_calculator import refresh_draft_payslip_for_employee
+            if refresh_draft_payslip_for_employee(db, payslip.employee_id, payslip.month, payslip.year):
+                db.refresh(payslip)
 
     company = db.query(Company).first()
     currency = company.currency_symbol if company and company.currency_symbol else "$"

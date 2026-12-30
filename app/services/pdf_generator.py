@@ -395,7 +395,7 @@ def generate_payslip_html(payslip, company=None, employee=None) -> str:
                     <span class="font-mono font-bold text-slate-900 text-xs">{payable_days}</span>
                 </div>
                 <div>
-                    <span class="text-[9.5px] font-bold text-emerald-700 uppercase tracking-wider block font-heading">Days Worked</span>
+                    <span class="text-[9.5px] font-bold text-emerald-700 uppercase tracking-wider block font-heading">Paid Days</span>
                     <span class="font-mono font-bold text-emerald-800 text-xs">{days_worked:.1f}</span>
                 </div>
                 <div>
@@ -822,7 +822,7 @@ def generate_payslip_pdf_reportlab(payslip, company=None, employee=None) -> Byte
 
     att_data = [[
         [Paragraph("PAYABLE DAYS", att_label_style), Paragraph(str(payable_days), att_val_style)],
-        [Paragraph("DAYS WORKED", att_label_style), Paragraph(f"{days_worked:.1f}", att_val_worked)],
+        [Paragraph("PAID DAYS", att_label_style), Paragraph(f"{days_worked:.1f}", att_val_worked)],
         [Paragraph("LOSS OF PAY (LOP)", att_label_style), Paragraph(f"{lop_days:.1f}", att_val_lop)],
         [Paragraph("PAYMENT MODE", att_label_style), Paragraph("Direct Transfer", att_val_mode)],
     ]]

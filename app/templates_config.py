@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from fastapi.templating import Jinja2Templates
 from app.database import SessionLocal
 from app.models.company import Company
@@ -42,6 +43,8 @@ def format_emp_code(emp_or_id, company_or_prefix=None) -> str:
     """
     if emp_or_id is None or isinstance(emp_or_id, Undefined):
         return ""
+    if isinstance(emp_or_id, dict):
+        emp_or_id = SimpleNamespace(**emp_or_id)
     
     emp_id = None
     emp_obj = None

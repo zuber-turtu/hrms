@@ -107,20 +107,7 @@
                             <i data-lucide="file-text" class="w-3.5 h-3.5 text-slate-400"></i>
                             <span class="font-mono text-slate-600">{{ tpl.original_filename }}</span>
                         </span>
-                        <span>&bull;</span>
-                        <span>{{ item.placeholders|length }} placeholder(s) detected</span>
                     </div>
-
-                    {% if item.placeholders %}
-                    <div class="flex flex-wrap gap-1 pt-0.5">
-                        {% for ph in item.placeholders[:8] %}
-                        <span class="px-1.5 py-0.5 text-[10px] font-mono bg-teal-50/80 text-teal-800 border border-teal-200/70 rounded">{% raw %}{{{% endraw %} {{ ph }} {% raw %}}}{% endraw %}</span>
-                        {% endfor %}
-                        {% if item.placeholders|length > 8 %}
-                        <span class="px-1.5 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-600 rounded">+{{ item.placeholders|length - 8 }} more</span>
-                        {% endif %}
-                    </div>
-                    {% endif %}
                 </div>
 
                 <!-- Action Buttons -->
@@ -207,7 +194,7 @@
                 <button type="button" onclick="closeUploadModal()" class="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl">Cancel</button>
                 <button type="submit" class="px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold rounded-xl shadow-xs inline-flex items-center gap-1.5">
                     <i data-lucide="upload-cloud" class="w-4 h-4"></i>
-                    Save &amp; Detect Placeholders
+                    Save Template
                 </button>
             </div>
         </form>

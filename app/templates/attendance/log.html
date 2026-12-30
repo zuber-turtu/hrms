@@ -858,15 +858,21 @@
                 } else if (info.tag === '!') {
                     bg = 'bg-rose-50 border-rose-200';
                     badge = '<span class="text-[10px] font-extrabold text-rose-700">!</span>';
-                } else if (info.tag === 'WFH') {
+                } else if (info.tag === 'WFH-WO') {
+                    bg = 'bg-sky-50 border-teal-500';
+                    badge = '<span class="text-[10px] font-extrabold text-sky-700">WFH-WO</span>';
+                } else if (info.tag === 'P-WO') {
+                    bg = 'bg-emerald-50 border-teal-500';
+                    badge = '<span class="text-[10px] font-extrabold text-emerald-700">P-WO</span>';
+                } else if (info.tag === 'P-WFH' || info.tag === 'WFH') {
                     bg = 'bg-sky-50 border-sky-200';
-                    badge = '<span class="text-[10px] font-extrabold text-sky-700">WFH</span>';
+                    badge = `<span class="text-[10px] font-extrabold text-sky-700">${info.tag}</span>`;
                 } else if (info.tag === 'LV') {
                     bg = 'bg-purple-50 border-purple-200';
                     badge = '<span class="text-[10px] font-extrabold text-purple-700">LV</span>';
                 } else if (info.tag === 'HOL') {
-                    bg = 'bg-indigo-50 border-indigo-200';
-                    badge = '<span class="text-[10px] font-extrabold text-indigo-700">HOL</span>';
+                    bg = 'bg-red-600 border-red-700';
+                    badge = '<span class="text-[10px] font-extrabold text-white">HOL</span>';
                 } else if (info.tag === 'ABS') {
                     bg = 'bg-rose-50/70 border-rose-200';
                     badge = '<span class="text-[10px] font-extrabold text-rose-600">ABS</span>';
@@ -884,9 +890,15 @@
                     badge = '<span class="text-[10px] font-extrabold text-emerald-700">P</span>';
                 }
             }
+            const isHolCell = info && info.tag === 'HOL';
+            const isWorkedHol = Boolean(info && info.worked_on_holiday && info.tag !== 'HOL');
+            const holWorkedBorder = isWorkedHol ? 'border-2 border-red-600 relative' : '';
+            const holCornerDot = isWorkedHol ? '<span class="absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-red-600"></span>' : '';
+            const dayNumCls = isHolCell ? 'text-white font-extrabold' : (isToday ? 'text-teal-700 font-bold' : 'text-slate-800 font-bold');
             const ring = isSel ? 'ring-2 ring-teal-700' : isToday ? 'ring-2 ring-teal-400' : '';
-            html += `<button type="button" onclick="selectCalendarDay('${iso}')" class="h-10 rounded-lg border ${bg} ${ring} flex flex-col items-center justify-center hover:brightness-95 transition-all cursor-pointer">
-                <span class="text-[11px] font-bold leading-tight ${isToday ? 'text-teal-700' : 'text-slate-800'}">${d}</span>
+            html += `<button type="button" onclick="selectCalendarDay('${iso}')" class="h-10 rounded-lg border ${bg} ${holWorkedBorder} ${ring} flex flex-col items-center justify-center hover:brightness-95 transition-all cursor-pointer">
+                ${holCornerDot}
+                <span class="text-[11px] leading-tight ${dayNumCls}">${d}</span>
                 ${badge}
             </button>`;
         }
@@ -912,12 +924,15 @@
             const headerRight = selInfo.sessions
                 ? `<span class="text-xs font-bold text-teal-800">${selInfo.total_active} (${selInfo.work_mode.toUpperCase()})</span>`
                 : selInfo.tag === 'HOL'
-                    ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold border text-indigo-700 bg-indigo-50 border-indigo-200">Public Holiday</span>`
+                    ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold border text-red-700 bg-red-50 border-red-200">Public Holiday</span>`
                     : selInfo.tag === 'ABS'
                         ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold border text-rose-700 bg-rose-50 border-rose-200">Absent</span>`
-                        : `<span class="px-2 py-0.5 rounded text-[11px] font-bold border ${statusColor(selInfo.leave_info?.status || selInfo.wfh_info?.status)}">${selInfo.tag === 'LV' ? 'Approved Leave' : selInfo.tag === 'WFH' ? 'Approved WFH' : selInfo.tag === 'PEND' ? 'Pending Request' : selInfo.tag === 'REJ' ? 'Rejected Request' : 'Lapsed Request'}</span>`;
+                        : `<span class="px-2 py-0.5 rounded text-[11px] font-bold border ${statusColor(selInfo.leave_info?.status || selInfo.wfh_info?.status)}">${selInfo.tag === 'LV' ? 'Approved Leave' : selInfo.tag === 'P-WFH' ? 'Present (WFH)' : selInfo.tag === 'WFH' ? 'Approved WFH' : selInfo.tag === 'PEND' ? 'Pending Request' : selInfo.tag === 'REJ' ? 'Rejected Request' : 'Lapsed Request'}</span>`;
             const holHtml = selInfo.holiday_info
-                ? `<p class="text-[11px] font-semibold text-indigo-700">Holiday: ${selInfo.holiday_info.name}</p>`
+                ? `<p class="text-[11px] font-bold text-red-700">${selInfo.sessions ? 'Worked on Holiday: ' : 'Holiday: '}${selInfo.holiday_info.name}</p>`
+                : '';
+            const woHtml = (selInfo.sessions && selInfo.is_week_off && !selInfo.holiday_info)
+                ? `<p class="text-[11px] font-semibold text-teal-700">Worked on Week-Off</p>`
                 : '';
             const lvHtml = selInfo.leave_info
                 ? `<p class="text-[11px] font-semibold ${selInfo.leave_info.status === 'rejected' ? 'text-rose-700' : selInfo.leave_info.status === 'pending' ? 'text-yellow-700' : selInfo.leave_info.status === 'lapsed' ? 'text-slate-600' : 'text-purple-700'}">${capStatus(selInfo.leave_info.status)} Leave: ${selInfo.leave_info.type}${selInfo.leave_info.reason ? ' — ' + selInfo.leave_info.reason : ''}</p>`
@@ -932,6 +947,7 @@
                 </div>
                 ${selInfo.sessions ? `<p class="text-xs text-slate-600 font-mono">${selInfo.sessions}</p>` : ''}
                 ${holHtml}
+                ${woHtml}
                 ${lvHtml}
                 ${wfHtml}
                 ${selInfo.override_reason ? `<p class="text-[11px] text-amber-700 font-medium">Override: ${selInfo.override_reason}</p>` : ''}
@@ -947,10 +963,10 @@
             <div>
                 <h3 id="attCalTitle" class="text-sm font-bold text-slate-900">Attendance Calendar</h3>
                 <div class="flex flex-wrap items-center gap-1.5 text-[10px] font-bold mt-1.5">
-                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#ecfdf5;color:#047857;border-color:#a7f3d0;">P: Present</span>
-                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#e0f2fe;color:#0369a1;border-color:#7dd3fc;">WFH: Remote</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#ecfdf5;color:#047857;border-color:#a7f3d0;">P / P-WO: Present</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#e0f2fe;color:#0369a1;border-color:#7dd3fc;">P-WFH / WFH</span>
                     <span class="px-2 py-0.5 rounded-md border" style="background-color:#f3e8ff;color:#7e22ce;border-color:#d8b4fe;">LV: Leave</span>
-                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#eef2ff;color:#4338ca;border-color:#c7d2fe;">HOL: Holiday</span>
+                    <span class="px-2 py-0.5 rounded-md border" style="background-color:#dc2626;color:#ffffff;border-color:#b91c1c;">HOL: Holiday</span>
                     <span class="px-2 py-0.5 rounded-md border" style="background-color:#f0fdfa;color:#115e59;border-color:#99f6e4;">WO: Week Off</span>
                     <span class="px-2 py-0.5 rounded-md border" style="background-color:#fff1f2;color:#e11d48;border-color:#fecdd3;">ABS: Absent</span>
                     <span class="px-2 py-0.5 rounded-md border" style="background-color:#fefce8;color:#a16207;border-color:#fde047;">PEND: Pending</span>
@@ -987,7 +1003,7 @@
             <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-center">
                 <div class="rounded-xl bg-emerald-50 border border-emerald-200 py-1.5"><span class="text-[10px] font-bold text-emerald-700 uppercase block">Present</span><span id="attCalSumP" class="text-sm font-extrabold text-emerald-900">0</span></div>
                 <div class="rounded-xl bg-sky-50 border border-sky-200 py-1.5"><span class="text-[10px] font-bold text-sky-700 uppercase block">WFH</span><span id="attCalSumW" class="text-sm font-extrabold text-sky-900">0</span></div>
-                <div class="rounded-xl bg-indigo-50 border border-indigo-200 py-1.5"><span class="text-[10px] font-bold text-indigo-700 uppercase block">Holiday</span><span id="attCalSumHol" class="text-sm font-extrabold text-indigo-900">0</span></div>
+                <div class="rounded-xl bg-red-600 border border-red-700 py-1.5"><span class="text-[10px] font-bold text-red-100 uppercase block">Holiday</span><span id="attCalSumHol" class="text-sm font-extrabold text-white">0</span></div>
                 <div class="rounded-xl bg-rose-50 border border-rose-200 py-1.5"><span class="text-[10px] font-bold text-rose-700 uppercase block">Absent</span><span id="attCalSumAbs" class="text-sm font-extrabold text-rose-900">0</span></div>
                 <div class="rounded-xl bg-rose-50 border border-rose-200 py-1.5"><span class="text-[10px] font-bold text-rose-700 uppercase block">Missed</span><span id="attCalSumM" class="text-sm font-extrabold text-rose-900">0</span></div>
                 <div class="rounded-xl bg-amber-50 border border-amber-200 py-1.5"><span class="text-[10px] font-bold text-amber-700 uppercase block">Adjusted</span><span id="attCalSumA" class="text-sm font-extrabold text-amber-900">0</span></div>

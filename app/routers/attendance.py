@@ -465,6 +465,8 @@ async def check_in(
         db.add(audit)
         db.commit()
         notify_leave_work_conflict_on_checkin(db, current_user, today)
+        from app.services.payroll_calculator import refresh_draft_payslip_for_employee
+        refresh_draft_payslip_for_employee(db, current_user.id, today.month, today.year)
 
     if request.headers.get("HX-Request"):
         update_attendance_request_state(db, current_user, request)
@@ -559,6 +561,8 @@ async def check_out(
         db.add(audit)
         db.commit()
         notify_leave_work_conflict_on_checkin(db, current_user, today)
+        from app.services.payroll_calculator import refresh_draft_payslip_for_employee
+        refresh_draft_payslip_for_employee(db, current_user.id, today.month, today.year)
 
     if request.headers.get("HX-Request"):
         update_attendance_request_state(db, current_user, request)
@@ -633,6 +637,9 @@ async def override_attendance(
     db.add(audit)
     db.commit()
     notify_attendance_override(db, log.employee_id, log.date, current_user.name)
+    if log.date:
+        from app.services.payroll_calculator import refresh_draft_payslip_for_employee
+        refresh_draft_payslip_for_employee(db, log.employee_id, log.date.month, log.date.year)
 
     return RedirectResponse(url="/attendance", status_code=302)
 
@@ -731,6 +738,8 @@ async def manual_attendance_entry(
     )
     db.add(audit)
     db.commit()
+    from app.services.payroll_calculator import refresh_draft_payslip_for_employee
+    refresh_draft_payslip_for_employee(db, target_emp.id, target_date.month, target_date.year)
 
     return flash_redirect(
         url="/attendance",
@@ -1166,7 +1175,7 @@ async def get_attendance_calendar_data(
 
             latest = group_logs[0]
             work_mode = latest.work_mode or ("wfh" if latest.wfh_request_id else "office")
-            is_wfh = work_mode in ("wfh", "remote") or (wfh_entry and wfh_entry["status"] == "approved")
+            is_wfh = work_mode == "wfh" or (wfh_entry and wfh_entry["status"] == "approved")
 
             if is_overridden:
                 tag = "ADJ"
@@ -1175,11 +1184,11 @@ async def get_attendance_calendar_data(
                 tag = "!"
                 summary["missed"] += 1
             elif is_wfh:
-                tag = "WFH"
+                tag = "WFH-WO" if (is_wo and not holiday_entry) else "P-WFH"
                 work_mode = "wfh"
                 summary["wfh"] += 1
             else:
-                tag = "P"
+                tag = "P-WO" if (is_wo and not holiday_entry) else "P"
                 summary["present"] += 1
 
             days[d_iso] = {
@@ -1194,6 +1203,8 @@ async def get_attendance_calendar_data(
                 "leave_info": leave_entry,
                 "wfh_info": wfh_entry,
                 "holiday_info": holiday_entry,
+                "worked_on_holiday": bool(holiday_entry),
+                "is_week_off": bool(is_wo),
                 "has_leave_conflict": bool(
                     leave_entry and leave_entry["status"] == "approved" and not leave_entry.get("is_half_day")
                 ),
@@ -1214,7 +1225,7 @@ async def get_attendance_calendar_data(
                 "has_leave_conflict": False,
             }
             summary["leave"] += 1
-        elif wfh_entry and wfh_entry["status"] == "approved":
+        elif wfh_entry and wfh_entry["status"] == "approved" and d_date >= today:
             days[d_iso] = {
                 "tag": "WFH",
                 "work_mode": "wfh",
@@ -1286,7 +1297,7 @@ async def get_attendance_calendar_data(
                 "is_active": False,
                 "override_reason": "",
                 "leave_info": None,
-                "wfh_info": None,
+                "wfh_info": wfh_entry,
                 "holiday_info": None,
             }
             summary["absent"] += 1

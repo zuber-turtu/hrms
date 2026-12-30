@@ -270,8 +270,11 @@ async def update_company_profile(
             msg = "Office geofencing & perimeter settings updated successfully"
 
     db.commit()
-
-    tab_redirect = section if section else "branding"
+    if section == "schedule" or week_off_days is not None:
+        from app.services.payroll_calculator import refresh_draft_payslips_for_date_range
+        from app.utils.timezone import get_ist_today
+        cur_today = get_ist_today()
+        refresh_draft_payslips_for_date_range(db, cur_today.replace(day=1), cur_today)
     return RedirectResponse(url=f"/company/profile?tab={tab_redirect}&success={quote_plus(msg)}", status_code=302)
 
 
@@ -883,7 +886,9 @@ async def add_company_holiday(
     refunded_leaves = 0
     if not holiday.is_optional:
         from app.routers.leaves import reconcile_leaves_for_new_holiday
+        from app.services.payroll_calculator import refresh_draft_payslips_for_date_range
         refunded_leaves = reconcile_leaves_for_new_holiday(db, holiday, background_tasks)
+        refresh_draft_payslips_for_date_range(db, holiday.date, holiday.date, zone_id=holiday.zone_id)
 
     msg = f'Holiday «{clean_name}» added successfully.'
     if refunded_leaves > 0:
@@ -909,8 +914,15 @@ async def delete_company_holiday(
         )
 
     h_label = f"{holiday.name} ({holiday.date})"
+    h_date = holiday.date
+    h_zone = holiday.zone_id
+    h_opt = holiday.is_optional
     db.delete(holiday)
     db.commit()
+
+    if not h_opt:
+        from app.services.payroll_calculator import refresh_draft_payslips_for_date_range
+        refresh_draft_payslips_for_date_range(db, h_date, h_date, zone_id=h_zone)
 
     db.add(AuditLog(
         actor_id=current_user.id,

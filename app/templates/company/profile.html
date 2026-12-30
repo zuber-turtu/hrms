@@ -481,18 +481,7 @@
                         <i data-lucide="briefcase" class="w-3.5 h-3.5 mr-1.5 text-teal-700"></i> Standard Shift
                         Baselines
                     </h4>
-                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                        <div>
-                            <label for="working_days_per_month"
-                                class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Working
-                                Days / Month <span class="text-rose-500">*</span></label>
-                            <input type="number" min="1" max="31" name="working_days_per_month"
-                                id="working_days_per_month" value="{{ company.working_days_per_month }}" required
-                                class="w-full text-xs sm:text-sm bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-slate-900 font-mono focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
-                            <span class="text-[10px] text-slate-400 mt-1 block">Baseline monthly working days for
-                                salary calculation</span>
-                        </div>
-
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
                             <label for="standard_hours_per_day"
                                 class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Full
@@ -731,18 +720,17 @@
                     </div>
 
                     <div>
-                        <label for="pay_working_days"
-                            class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Default
-                            Payable Days / Month</label>
-                        <input type="number" min="1" max="31" name="working_days_per_month" id="pay_working_days"
-                            value="{{ company.working_days_per_month }}" required
-                            class="w-full text-xs sm:text-sm bg-white border border-slate-300 rounded-lg px-3.5 py-2.5 text-slate-900 font-mono focus:outline-none focus:border-teal-600 focus:ring-1 focus:ring-teal-600 transition-colors">
+                        <span class="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1">Payable
+                            Days Basis</span>
+                        <div class="w-full text-xs sm:text-sm bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 text-slate-700 font-medium">
+                            Calendar Days (28–31 / month)
+                        </div>
                     </div>
                 </div>
 
                 <!-- Live Sample Compensation Display -->
                 <div class="bg-slate-50 border border-slate-200 rounded-xl p-4">
-                    <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2.5">Compensation &
+                    <p class="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2.5">Compensation &amp;
                         Payslip Calculation Preview</p>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div class="bg-white border border-slate-200 rounded-lg p-3">
@@ -752,16 +740,14 @@
                         </div>
                         <div class="bg-white border border-slate-200 rounded-lg p-3">
                             <span class="text-[10px] text-slate-400 font-semibold uppercase">Daily Pro-Rata
-                                Baseline</span>
+                                (30-Day Month)</span>
                             <p class="text-sm font-bold font-mono text-teal-700 mt-0.5">{{ company.currency_symbol
-                                or '₹' }} {{ "%.2f"|format(75000 / (company.working_days_per_month or 22)) }} / day
+                                or '₹' }} 2,500.00 / day
                             </p>
                         </div>
                         <div class="bg-white border border-slate-200 rounded-lg p-3">
-                            <span class="text-[10px] text-slate-400 font-semibold uppercase">Take-Home Currency
-                                Code</span>
-                            <p class="text-sm font-bold font-mono text-emerald-700 mt-0.5">{{ company.currency_code
-                                or 'INR' }} Standard</p>
+                            <span class="text-[10px] text-slate-400 font-semibold uppercase">Week-Offs &amp; Holidays</span>
+                            <p class="text-sm font-bold font-mono text-emerald-700 mt-0.5">Paid Automatically</p>
                         </div>
                     </div>
                 </div>
@@ -1065,8 +1051,9 @@
                     </div>
                 </div>
             </div>
+        </div>
 
-            <!-- MODAL 1: ADD LOCATION MODAL -->
+        <!-- MODAL 1: ADD LOCATION MODAL -->
             <div id="addLocationModal" class="hidden fixed inset-0 z-[9999] overflow-y-auto touch-scroll">
                 <div class="flex items-center justify-center min-h-screen p-3 sm:p-6 text-center">
                     <div class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity"
@@ -1401,8 +1388,6 @@
                     </div>
                 </div>
             </div>
-
-        </div>
 
         <!-- ================= PANEL 7: OPERATING ZONES ================= -->
         {% set is_admin = user.role in ['super_admin', 'admin'] %}

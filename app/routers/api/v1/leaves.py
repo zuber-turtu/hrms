@@ -1207,6 +1207,8 @@ async def api_review_leave(
         reviewer_remarks=app.rejection_reason,
     )
     notify_leave_status(db, app.employee_id, "leave", app.status, app.start_date, app.end_date, current_user.name, background_tasks)
+    from app.services.payroll_calculator import refresh_draft_payslips_for_date_range
+    refresh_draft_payslips_for_date_range(db, app.start_date, app.end_date, employee_id=app.employee_id)
 
     return {"message": f"Leave application {payload.status} successfully.", "application_id": app.id}
 
@@ -1306,6 +1308,9 @@ async def api_cancel_leave(
     db.add(audit)
     db.commit()
     db.refresh(app)
+    if old_status == "approved":
+        from app.services.payroll_calculator import refresh_draft_payslips_for_date_range
+        refresh_draft_payslips_for_date_range(db, app.start_date, app.end_date, employee_id=app.employee_id)
     if current_user.id != app.employee_id:
         notify_leave_status(db, app.employee_id, "leave", "revoked", app.start_date, app.end_date, current_user.name)
 
@@ -1338,6 +1343,7 @@ async def api_cancel_leave(
 @router.post("/wfh/apply", response_model=WfhRequestOut, status_code=status.HTTP_201_CREATED)
 async def api_apply_wfh(
     payload: WfhRequestCreate,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: Employee = Depends(require_auth),
 ):
@@ -1379,7 +1385,17 @@ async def api_apply_wfh(
     db.add(wfh)
     db.commit()
     db.refresh(wfh)
-    notify_leave_applied(db, current_user, "wfh", payload.start_date, payload.end_date)
+    background_tasks.add_task(
+        send_wfh_status_email,
+        to_email=current_user.email,
+        recipient_name=current_user.name,
+        start_date=str(payload.start_date),
+        end_date=str(payload.end_date),
+        total_days=total_days,
+        status="applied",
+        reason=payload.reason.strip(),
+    )
+    notify_leave_applied(db, current_user, "wfh", payload.start_date, payload.end_date, background_tasks)
 
     return WfhRequestOut(
         id=wfh.id,

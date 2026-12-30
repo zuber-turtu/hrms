@@ -123,7 +123,11 @@ def compute_payroll_breakdown(
             cur += datetime.timedelta(days=1)
 
     joining = employee.joining_date
+    leaving = getattr(employee, "leaving_date", None)
     active_start = max(start_of_month, joining) if joining else start_of_month
+    active_end = min(end_of_month, today) if end_of_month >= today else end_of_month
+    if leaving:
+        active_end = min(active_end, leaving)
 
     attended_days = 0.0
     paid_leave_days = 0.0
@@ -132,11 +136,8 @@ def compute_payroll_breakdown(
     unpaid_leave_days = 0.0
     total_days_worked = 0.0
 
-    cur = start_of_month
-    while cur <= end_of_month:
-        if cur < active_start:
-            cur += datetime.timedelta(days=1)
-            continue
+    cur = active_start
+    while cur <= active_end:
 
         hrs = att_by_day.get(cur)
         att_credit = 0.0
@@ -178,6 +179,7 @@ def compute_payroll_breakdown(
         "week_off_days_paid": round(week_off_days_paid, 1),
         "holiday_days_paid": round(holiday_days_paid, 1),
         "unpaid_leave_days": round(unpaid_leave_days, 1),
+        "evaluated_through": active_end.isoformat() if active_start <= active_end else None,
     }
 
 
@@ -223,6 +225,105 @@ def generate_draft_payslip(db: Session, employee_id: int, month: int, year: int)
         "net_salary": net_salary,
         "status": "draft"
     }
+
+
+def _apply_draft_recalc(existing: Payslip, draft_data: dict) -> None:
+    """Update a draft Payslip's prorated fields while preserving manual bonus and other_deductions."""
+    existing.payable_days = draft_data["payable_days"]
+    existing.days_worked = draft_data["days_worked"]
+    existing.basic = draft_data["basic"]
+    existing.hra = draft_data["hra"]
+    existing.allowances = draft_data["allowances"]
+    existing.pf = draft_data["pf"]
+    existing.tax = draft_data["tax"]
+    existing.net_salary = round(
+        draft_data["basic"]
+        + draft_data["hra"]
+        + draft_data["allowances"]
+        + (existing.bonus or 0.0)
+        - draft_data["pf"]
+        - draft_data["tax"]
+        - (existing.other_deductions or 0.0),
+        2,
+    )
+    existing.generated_on = get_ist_today()
+
+
+def refresh_draft_payslip_for_employee(
+    db: Session,
+    employee_id: int,
+    month: int,
+    year: int,
+    commit: bool = True,
+) -> bool:
+    """Recalculate an open 'draft' payslip if one exists. Never touches 'finalized' or 'paid'."""
+    existing = (
+        db.query(Payslip)
+        .filter(
+            Payslip.employee_id == employee_id,
+            Payslip.month == month,
+            Payslip.year == year,
+            Payslip.status == "draft",
+        )
+        .first()
+    )
+    if not existing:
+        return False
+
+    draft_data = generate_draft_payslip(db, employee_id, month, year)
+    if not draft_data:
+        return False
+
+    _apply_draft_recalc(existing, draft_data)
+    if commit:
+        db.commit()
+    return True
+
+
+def refresh_draft_payslips_for_date_range(
+    db: Session,
+    start_date: Optional[datetime.date],
+    end_date: Optional[datetime.date],
+    employee_id: Optional[int] = None,
+    zone_id: Optional[int] = None,
+) -> int:
+    """Refresh all open 'draft' payslips overlapping [start_date, end_date]."""
+    if not start_date or not end_date:
+        return 0
+    if end_date < start_date:
+        start_date, end_date = end_date, start_date
+
+    ym_pairs = set()
+    cur_y, cur_m = start_date.year, start_date.month
+    while (cur_y, cur_m) <= (end_date.year, end_date.month):
+        ym_pairs.add((cur_y, cur_m))
+        if cur_m == 12:
+            cur_y += 1
+            cur_m = 1
+        else:
+            cur_m += 1
+
+    updated = 0
+    for y, m in sorted(ym_pairs):
+        q = db.query(Payslip).filter(
+            Payslip.month == m,
+            Payslip.year == y,
+            Payslip.status == "draft",
+        )
+        if employee_id is not None:
+            q = q.filter(Payslip.employee_id == employee_id)
+        elif zone_id is not None:
+            q = q.join(Employee, Payslip.employee_id == Employee.id).filter(Employee.zone_id == zone_id)
+
+        for draft in q.all():
+            draft_data = generate_draft_payslip(db, draft.employee_id, m, y)
+            if draft_data:
+                _apply_draft_recalc(draft, draft_data)
+                updated += 1
+
+    if updated > 0:
+        db.commit()
+    return updated
 
 
 def bulk_generate_payslips(

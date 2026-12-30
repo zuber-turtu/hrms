@@ -841,6 +841,16 @@
             document.body.classList.remove('overflow-hidden');
         }
 
+        // Ensure mobile drawer resets cleanly on viewport resize across md (768px) breakpoint
+        let _lastIsDesktop = window.innerWidth >= 768;
+        window.addEventListener('resize', () => {
+            const isDesktop = window.innerWidth >= 768;
+            if (isDesktop !== _lastIsDesktop) {
+                _lastIsDesktop = isDesktop;
+                closeMobileSidebar();
+            }
+        });
+
         // Active Navigation Link Highlighting, Sidebar State Sync, and Auto-Close on Mobile Click
         document.addEventListener('DOMContentLoaded', () => {
             try {

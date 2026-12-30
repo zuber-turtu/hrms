@@ -207,6 +207,52 @@ def get_approver_recipients(db: Session, employee: Optional[Employee], exclude_u
     return recipients
 
 
+def _queue_email_task(background_tasks: Optional[BackgroundTasks], fn, *args, **kwargs) -> None:
+    if background_tasks is not None:
+        background_tasks.add_task(fn, *args, **kwargs)
+    else:
+        import threading
+        threading.Thread(target=fn, args=args, kwargs=kwargs, daemon=True).start()
+
+
+def _dispatch_approver_emails(
+    db: Session,
+    user_ids: List[int],
+    employee_name: str,
+    request_kind: str,
+    summary_line: str,
+    action_path: str,
+    action_label: str,
+    reason: Optional[str] = None,
+    background_tasks: Optional[BackgroundTasks] = None,
+) -> None:
+    if not user_ids:
+        return
+    import os
+    from app.services.email_service import send_approver_action_email
+    base_url = os.getenv("APP_BASE_URL", "http://localhost:8000").rstrip("/")
+    action_url = f"{base_url}{action_path}"
+    rows = (
+        db.query(Employee.email, Employee.name)
+        .filter(Employee.id.in_(user_ids), Employee.is_active == True)
+        .all()
+    )
+    for email_addr, rec_name in rows:
+        if email_addr and str(email_addr).strip().lower() not in ("", "none", "null"):
+            _queue_email_task(
+                background_tasks,
+                send_approver_action_email,
+                to_email=email_addr,
+                recipient_name=rec_name,
+                employee_name=employee_name,
+                request_kind=request_kind,
+                summary_line=summary_line,
+                action_url=action_url,
+                action_label=action_label,
+                reason=reason,
+            )
+
+
 def notify_leave_applied(
     db: Session,
     employee: Optional[Employee],
@@ -228,6 +274,16 @@ def notify_leave_applied(
         category="leave",
         target_url="/leaves?tab=approvals",
         mobile_route="/(app)/leaves",
+        background_tasks=background_tasks,
+    )
+    _dispatch_approver_emails(
+        db=db,
+        user_ids=recipients,
+        employee_name=employee.name,
+        request_kind=label,
+        summary_line=date_str,
+        action_path="/leaves?tab=approvals",
+        action_label="Review &amp; Approve &rarr;",
         background_tasks=background_tasks,
     )
 
@@ -355,6 +411,16 @@ def notify_document_event(
             mobile_route="/(app)/documents",
             background_tasks=background_tasks,
         )
+        _dispatch_approver_emails(
+            db=db,
+            user_ids=recipients,
+            employee_name=employee.name,
+            request_kind="KYC Document Upload",
+            summary_line=f"Uploaded: {doc_title}",
+            action_path="/documents/compliance",
+            action_label="Review KYC &rarr;",
+            background_tasks=background_tasks,
+        )
     elif event_type in ("verified", "approved", "rejected"):
         is_rej = event_type == "rejected"
         status_word = "Rejected" if is_rej else "Verified"
@@ -371,3 +437,17 @@ def notify_document_event(
             mobile_route="/(app)/documents",
             background_tasks=background_tasks,
         )
+        if employee.email:
+            import os
+            from app.services.email_service import send_kyc_status_email
+            base_url = os.getenv("APP_BASE_URL", "http://localhost:8000").rstrip("/")
+            _queue_email_task(
+                background_tasks,
+                send_kyc_status_email,
+                to_email=employee.email,
+                recipient_name=employee.name,
+                doc_title=doc_title,
+                status="rejected" if is_rej else "verified",
+                rejection_reason=rejection_reason,
+                portal_url=f"{base_url}/my-documents",
+            )

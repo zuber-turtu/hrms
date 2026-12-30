@@ -1562,6 +1562,8 @@ async def approve_leave(
         reason=app.reason,
     )
     notify_leave_status(db, app.employee_id, "leave", "approved", app.start_date, app.end_date, current_user.name, background_tasks)
+    from app.services.payroll_calculator import refresh_draft_payslips_for_date_range
+    refresh_draft_payslips_for_date_range(db, app.start_date, app.end_date, employee_id=app.employee_id)
 
     return flash_redirect(
         url="/leaves?tab=approvals",
@@ -1645,6 +1647,8 @@ async def reject_leave(
         reviewer_remarks=rejection_reason.strip(),
     )
     notify_leave_status(db, app.employee_id, "leave", "rejected", app.start_date, app.end_date, current_user.name, background_tasks)
+    from app.services.payroll_calculator import refresh_draft_payslips_for_date_range
+    refresh_draft_payslips_for_date_range(db, app.start_date, app.end_date, employee_id=app.employee_id)
 
     return flash_redirect(
         url="/leaves?tab=approvals",
@@ -1745,6 +1749,9 @@ async def cancel_leave(
     )
     db.add(audit)
     db.commit()
+    if old_status == "approved":
+        from app.services.payroll_calculator import refresh_draft_payslips_for_date_range
+        refresh_draft_payslips_for_date_range(db, app.start_date, app.end_date, employee_id=app.employee_id)
     if current_user.id != app.employee_id:
         notify_leave_status(db, app.employee_id, "leave", "revoked", app.start_date, app.end_date, current_user.name)
 
@@ -1837,7 +1844,17 @@ async def apply_wfh(
     )
     db.add(wfh)
     db.commit()
-    notify_leave_applied(db, current_user, "wfh", s_date, e_date)
+    background_tasks.add_task(
+        send_wfh_status_email,
+        to_email=current_user.email,
+        recipient_name=current_user.name,
+        start_date=str(s_date),
+        end_date=str(e_date),
+        total_days=total_days,
+        status="applied",
+        reason=reason.strip(),
+    )
+    notify_leave_applied(db, current_user, "wfh", s_date, e_date, background_tasks)
 
     return flash_redirect(
         url="/leaves",

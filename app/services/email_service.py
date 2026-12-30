@@ -854,3 +854,140 @@ def send_payslip_email(
     )
 
 
+def send_approver_action_email(
+    to_email: str,
+    recipient_name: str,
+    employee_name: str,
+    request_kind: str,
+    summary_line: str,
+    action_url: str,
+    action_label: str = "Review Request",
+    reason: Optional[str] = None,
+    company=None,
+) -> bool:
+    """Send an actionable approval-request email to a Reporting Manager or Zone HR."""
+    if not to_email or str(to_email).strip().lower() in ("", "none", "null"):
+        return False
+
+    import html as _html
+    company_name = getattr(company, "name", None) or settings.COMPANY_NAME or "Enterprise HRMS"
+    safe_rec = _html.escape(recipient_name or "Approver")
+    safe_emp = _html.escape(employee_name or "Employee")
+    safe_kind = _html.escape(request_kind)
+    safe_summary = _html.escape(summary_line)
+    safe_url = _html.escape(action_url, quote=True)
+    safe_label = _html.escape(action_label)
+    reason_block = ""
+    if reason and str(reason).strip():
+        reason_block = f"""
+            <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;margin:14px 0;">
+                <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#64748b;margin-bottom:4px;">Reason / Note</div>
+                <div style="font-size:13px;color:#334155;">{_html.escape(str(reason).strip())}</div>
+            </div>
+        """
+
+    subject = f"[{company_name}] {request_kind} from {employee_name}"
+    text_content = (
+        f"Hello {recipient_name or 'Approver'},\n\n"
+        f"{employee_name} submitted a {request_kind}: {summary_line}.\n"
+        + (f"Reason: {reason.strip()}\n" if reason and str(reason).strip() else "")
+        + f"\nReview here: {action_url}\n"
+    )
+    html_content = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><style>{_get_base_styles()}</style></head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>{safe_kind}</h1>
+            <p>{_html.escape(company_name)}</p>
+        </div>
+        <div class="content">
+            <p>Hello <strong>{safe_rec}</strong>,</p>
+            <p><strong>{safe_emp}</strong> has submitted a <strong>{safe_kind}</strong> that requires your review:</p>
+            <div class="info-box">
+                <div class="info-row"><span class="info-label">Employee</span><span class="info-value">{safe_emp}</span></div>
+                <div class="info-row"><span class="info-label">Details</span><span class="info-value">{safe_summary}</span></div>
+            </div>
+            {reason_block}
+            <p style="text-align:center;margin-top:22px;">
+                <a href="{safe_url}" class="btn">{safe_label}</a>
+            </p>
+        </div>
+        <div class="footer">
+            Automated HR workflow notification from {_html.escape(company_name)}.
+        </div>
+    </div>
+</body>
+</html>"""
+
+    return send_smtp_email(to_email, subject, text_content, html_content, company=company)
+
+
+def send_kyc_status_email(
+    to_email: str,
+    recipient_name: str,
+    doc_title: str,
+    status: str,
+    rejection_reason: Optional[str] = None,
+    portal_url: Optional[str] = None,
+    company=None,
+) -> bool:
+    """Notify an employee by email when their KYC / uploaded document is Verified or Rejected."""
+    if not to_email or str(to_email).strip().lower() in ("", "none", "null"):
+        return False
+
+    import html as _html
+    company_name = getattr(company, "name", None) or settings.COMPANY_NAME or "Enterprise HRMS"
+    is_rejected = (status or "").lower() == "rejected"
+    status_word = "Rejected" if is_rejected else "Verified"
+    badge_bg = "#ffe4e6" if is_rejected else "#d1fae5"
+    badge_fg = "#be123c" if is_rejected else "#047857"
+
+    safe_rec = _html.escape(recipient_name or "Employee")
+    safe_doc = _html.escape(doc_title)
+    safe_url = _html.escape(portal_url or f"{os.getenv('APP_BASE_URL', 'http://localhost:8000').rstrip('/')}/my-documents", quote=True)
+    rej_block = ""
+    if is_rejected and rejection_reason and str(rejection_reason).strip():
+        rej_block = f"""
+            <div style="background:#fff1f2;border:1px solid #fecdd3;border-radius:8px;padding:12px 14px;margin:14px 0;">
+                <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#be123c;margin-bottom:4px;">Rejection Reason</div>
+                <div style="font-size:13px;color:#881337;">{_html.escape(str(rejection_reason).strip())}</div>
+            </div>
+        """
+
+    subject = f"[{company_name}] KYC Document {status_word}: {doc_title}"
+    text_content = (
+        f"Hello {recipient_name or 'Employee'},\n\n"
+        f"Your document '{doc_title}' has been {status_word.lower()}.\n"
+        + (f"Reason: {rejection_reason.strip()}\n" if is_rejected and rejection_reason else "")
+        + f"\nView your documents: {portal_url or ''}\n"
+    )
+    html_content = f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><style>{_get_base_styles()}</style></head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>KYC Document {status_word}</h1>
+            <p>{_html.escape(company_name)}</p>
+        </div>
+        <div class="content">
+            <p>Hello <strong>{safe_rec}</strong>,</p>
+            <p>Your uploaded document <strong>{safe_doc}</strong> has been reviewed:</p>
+            <p><span style="display:inline-block;padding:6px 12px;border-radius:999px;font-size:12px;font-weight:700;background:{badge_bg};color:{badge_fg};">{status_word}</span></p>
+            {rej_block}
+            <p style="text-align:center;margin-top:22px;">
+                <a href="{safe_url}" class="btn">View My Documents &rarr;</a>
+            </p>
+        </div>
+        <div class="footer">
+            Automated HR compliance notification from {_html.escape(company_name)}.
+        </div>
+    </div>
+</body>
+</html>"""
+
+    return send_smtp_email(to_email, subject, text_content, html_content, company=company)
+
+
