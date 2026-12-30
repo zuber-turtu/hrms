@@ -18,6 +18,11 @@ from app.dependencies import require_auth, RoleChecker
 from app.utils.permissions import assert_can_manage_employee, can_access_subordinate, apply_subordinate_scope_filter
 from app.utils.timezone import get_ist_today, get_ist_now
 from app.utils.geofence import validate_punch_geofence, get_active_wfh_request
+from app.services.attendance_policy import (
+    get_company_hour_targets,
+    get_snapshot_hours_for_day,
+    resolve_group_hour_targets,
+)
 from app.config import settings
 from app.services.notification_service import notify_attendance_override, notify_leave_work_conflict_on_checkin
 from app.schemas.attendance import (
@@ -167,6 +172,7 @@ async def api_check_in(
         mode = "wfh" if active_wfh else ("office" if not geo_res.is_exempt else "remote")
         wfh_id = active_wfh.id if active_wfh else None
         now_time = get_ist_now()
+        exp_hours, exp_half_hours = get_snapshot_hours_for_day(db, current_user.id, today)
 
         log = Attendance(
             employee_id=current_user.id,
@@ -179,6 +185,8 @@ async def api_check_in(
             check_in_location_name=geo_res.location_name,
             work_mode=mode,
             wfh_request_id=wfh_id,
+            expected_hours=exp_hours,
+            expected_half_day_hours=exp_half_hours,
         )
         db.add(log)
         db.commit()
@@ -358,9 +366,8 @@ async def api_get_attendance_logs(
 
     # Company standard daily hours threshold
     company = db.query(Company).first()
-    standard_hours = float(company.standard_hours_per_day) if company and company.standard_hours_per_day else 8.0
+    standard_hours, half_day_hours = get_company_hour_targets(db, company)
     standard_seconds = standard_hours * 3600.0
-    half_day_hours = float(company.half_day_threshold_hours or (standard_hours / 2.0)) if company else (standard_hours / 2.0)
 
     # SQL Status Filter
     today = get_ist_today()
@@ -526,7 +533,8 @@ async def api_get_attendance_logs(
             in_str = log.check_in.strftime("%I:%M %p") if log.check_in else "--"
             sessions.append(f"{in_str} - {out_str}")
 
-        required_hours = half_day_hours if (date_val, emp_id) in half_day_approved_pairs else standard_hours
+        day_std_hours, day_half_hours = resolve_group_hour_targets(group_logs, standard_hours, half_day_hours)
+        required_hours = day_half_hours if (date_val, emp_id) in half_day_approved_pairs else day_std_hours
         required_seconds = required_hours * 3600.0
         is_incomplete_hours = (
             not is_overridden

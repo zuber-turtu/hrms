@@ -103,6 +103,13 @@ def _send_letter_emails_task(
     pdf_bytes: bytes,
     company_name: str,
 ) -> None:
+    import html as _html
+
+    safe_emp = _html.escape(employee_name or "")
+    safe_title = _html.escape(letter_title or "")
+    safe_ref = _html.escape(ref_number or "")
+    safe_company = _html.escape(company_name or "")
+
     subject = f"{letter_title} - {company_name}" + (f" ({ref_number})" if ref_number else "")
     text_body = (
         f"Dear {employee_name},\n\n"
@@ -114,21 +121,25 @@ def _send_letter_emails_task(
     )
     html_body = f"""
     <div style="font-family: Arial, sans-serif; color: #1e293b; line-height: 1.6;">
-      <p>Dear <strong>{employee_name}</strong>,</p>
-      <p>Please find attached your official <strong>{letter_title}</strong>
-      {f'(Ref: <code>{ref_number}</code>)' if ref_number else ''} from <strong>{company_name}</strong>.</p>
+      <p>Dear <strong>{safe_emp}</strong>,</p>
+      <p>Please find attached your official <strong>{safe_title}</strong>
+      {f'(Ref: <code>{safe_ref}</code>)' if ref_number else ''} from <strong>{safe_company}</strong>.</p>
       <p>A verified copy has also been saved to your <strong>Documents</strong> section in the HRMS Web Portal and Mobile App.</p>
-      <p style="margin-top: 20px;">Regards,<br><strong>HR Department</strong><br>{company_name}</p>
+      <p style="margin-top: 20px;">Regards,<br><strong>HR Department</strong><br>{safe_company}</p>
     </div>
     """
     for email_addr in recipients:
-        send_smtp_email(
+        ok = send_smtp_email(
             to_email=email_addr,
             subject=subject,
             text_content=text_body,
             html_content=html_body,
-            attachments=[(pdf_filename, pdf_bytes, "application/pdf")],
+            attachment_bytes=pdf_bytes,
+            attachment_filename=pdf_filename,
+            attachment_mime_type="application/pdf",
         )
+        if not ok:
+            print(f"[Letter Email Error] Failed to send '{letter_title}' to {email_addr}", flush=True)
 
 
 # ---------------------------------------------------------------------------

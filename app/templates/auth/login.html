@@ -1,16 +1,16 @@
 <!DOCTYPE html>
-<html lang="en" class="h-full bg-[#F4F7F7]">
+<html lang="en" class="h-full">
 
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Sign In — {{ (company or get_company()).name }}</title>
+    <title>Sign in — {{ (company or get_company()).name }}</title>
 
-    <!-- Brand Fonts: Poppins (Headings/Brand), Nunito (Body/UI), JetBrains Mono (Codes) -->
+    <!-- Brand Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
-        href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400;1,600&family=Poppins:wght@600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;500;600;700&family=Poppins:wght@500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
         rel="stylesheet">
 
     <!-- Tailwind CSS CDN -->
@@ -22,26 +22,7 @@
                     fontFamily: {
                         sans: ['"Nunito"', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
                         heading: ['"Poppins"', '"Nunito"', 'sans-serif'],
-                        display: ['"Poppins"', '"Nunito"', 'sans-serif'],
                         mono: ['"JetBrains Mono"', 'monospace'],
-                    },
-                    colors: {
-                        company: {
-                            teal: '#008080',     // Teal Brand (Primary CTA / Brand)
-                            deep: '#006666',     // Teal Deep (Hover / Active State)
-                            dark: '#004444',     // Teal Dark (Dark accents)
-                            mid: '#4DB8B8',      // Teal Mid (Icon accents)
-                            light: '#B3E3E3',    // Teal Light (Card borders & Dividers)
-                            mist: '#E0F4F4',     // Teal Mist (Tags / Focus ring fill)
-                            wash: '#F4F7F7',     // Teal Wash (App background 60%)
-                            mint: '#EAF7F5',     // Mint Teal Wash
-                            forest: '#1C2B2B',   // Deep Forest (Primary Headlines & Labels)
-                            slate: '#6B7F7F',    // Slate (Secondary text & Placeholders)
-                            saffron: '#FF8C42',  // Saffron Orange
-                            turmeric: '#F2C94C', // Turmeric
-                            foam: '#E8F7F7',     // Foam Green (Success State)
-                            red: '#E53E3E',      // Alert Red (Error State)
-                        }
                     }
                 }
             }
@@ -57,6 +38,229 @@
     <script src="https://unpkg.com/lucide@latest"></script>
 
     <style>
+        :root {
+            --surface-base: #eef5f4;
+            --surface-card: #ffffff;
+            --ink-primary: #0f172a;
+            --ink-secondary: #475569;
+            --ink-muted: #64748b;
+            --brand: #007676;
+            --brand-hover: #005e5e;
+            --brand-active: #004747;
+            --mesh-teal: rgba(45, 212, 191, 0.42);
+            --mesh-seafoam: rgba(94, 234, 212, 0.48);
+            --mesh-sky: rgba(125, 211, 252, 0.44);
+            --mesh-mint: rgba(110, 231, 183, 0.36);
+            --mesh-indigo: rgba(165, 180, 252, 0.24);
+        }
+
+        body {
+            background-color: var(--surface-base);
+        }
+
+        /* Daylight fluid mesh aurora backdrop */
+        .mesh-stage {
+            position: fixed;
+            inset: 0;
+            z-index: 0;
+            overflow: hidden;
+            pointer-events: none;
+            background:
+                radial-gradient(100% 80% at 10% 10%, #e4f7f5 0%, transparent 60%),
+                radial-gradient(90% 80% at 90% 90%, #e0f2fe 0%, transparent 62%),
+                var(--surface-base);
+        }
+
+        .mesh-field {
+            position: absolute;
+            border-radius: 50%;
+            filter: blur(85px);
+            will-change: transform;
+            transform: translate3d(0, 0, 0);
+        }
+
+        .mesh-1 {
+            width: 56vw;
+            height: 56vw;
+            max-width: 820px;
+            max-height: 820px;
+            top: -22%;
+            left: -14%;
+            background: radial-gradient(circle, var(--mesh-seafoam) 0%, rgba(94, 234, 212, 0.14) 55%, transparent 76%);
+            animation: meshFloatA 16s ease-in-out infinite alternate;
+        }
+
+        .mesh-2 {
+            width: 54vw;
+            height: 54vw;
+            max-width: 780px;
+            max-height: 780px;
+            bottom: -24%;
+            right: -12%;
+            background: radial-gradient(circle, var(--mesh-sky) 0%, rgba(125, 211, 252, 0.14) 58%, transparent 78%);
+            animation: meshFloatB 19s ease-in-out infinite alternate;
+        }
+
+        .mesh-3 {
+            width: 42vw;
+            height: 42vw;
+            max-width: 620px;
+            max-height: 620px;
+            top: -12%;
+            right: -4%;
+            background: radial-gradient(circle, var(--mesh-mint) 0%, rgba(110, 231, 183, 0.12) 55%, transparent 76%);
+            animation: meshFloatC 14s ease-in-out infinite alternate;
+        }
+
+        .mesh-4 {
+            width: 40vw;
+            height: 40vw;
+            max-width: 560px;
+            max-height: 560px;
+            bottom: -14%;
+            left: 6%;
+            background: radial-gradient(circle, var(--mesh-indigo) 0%, rgba(165, 180, 252, 0.08) 55%, transparent 76%);
+            animation: meshFloatD 21s ease-in-out infinite alternate;
+        }
+
+        .mesh-5 {
+            width: 34vw;
+            height: 34vw;
+            max-width: 480px;
+            max-height: 480px;
+            top: 32%;
+            left: 34%;
+            background: radial-gradient(circle, var(--mesh-teal) 0%, rgba(45, 212, 191, 0.06) 60%, transparent 78%);
+            opacity: 0.55;
+            animation: meshFloatE 18s ease-in-out infinite alternate;
+        }
+
+        @keyframes meshFloatA {
+            0%   { transform: translate3d(0, 0, 0) scale(1); }
+            50%  { transform: translate3d(14vw, 9vh, 0) scale(1.08); }
+            100% { transform: translate3d(22vw, 16vh, 0) scale(0.96); }
+        }
+
+        @keyframes meshFloatB {
+            0%   { transform: translate3d(0, 0, 0) scale(1.04); }
+            50%  { transform: translate3d(-16vw, -10vh, 0) scale(0.94); }
+            100% { transform: translate3d(-24vw, -4vh, 0) scale(1.1); }
+        }
+
+        @keyframes meshFloatC {
+            0%   { transform: translate3d(0, 0, 0) scale(0.96); }
+            50%  { transform: translate3d(-12vw, 14vh, 0) scale(1.12); }
+            100% { transform: translate3d(-6vw, 26vh, 0) scale(1); }
+        }
+
+        @keyframes meshFloatD {
+            0%   { transform: translate3d(0, 0, 0) scale(1); }
+            50%  { transform: translate3d(18vw, -12vh, 0) scale(1.14); }
+            100% { transform: translate3d(26vw, -6vh, 0) scale(0.95); }
+        }
+
+        @keyframes meshFloatE {
+            0%   { transform: translate3d(-8vw, 4vh, 0) scale(0.9); }
+            100% { transform: translate3d(12vw, -8vh, 0) scale(1.15); }
+        }
+
+        /* Soft frosted architectural light band gliding slowly behind the card */
+        .light-band {
+            position: absolute;
+            top: -80%;
+            left: -40%;
+            width: 75%;
+            height: 260%;
+            background: linear-gradient(
+                90deg,
+                rgba(255, 255, 255, 0) 0%,
+                rgba(255, 255, 255, 0.34) 45%,
+                rgba(255, 255, 255, 0.14) 62%,
+                rgba(255, 255, 255, 0) 100%
+            );
+            transform: rotate(-18deg) translate3d(-25%, 0, 0);
+            animation: bandSweep 14s ease-in-out infinite alternate;
+            will-change: transform;
+        }
+
+        @keyframes bandSweep {
+            0%   { transform: rotate(-18deg) translate3d(-35%, 0, 0); }
+            100% { transform: rotate(-18deg) translate3d(135%, 0, 0); }
+        }
+
+        /* Interactive whisper-soft pointer glow */
+        .pointer-glow {
+            position: absolute;
+            width: 520px;
+            height: 520px;
+            border-radius: 50%;
+            background: radial-gradient(circle, rgba(255, 255, 255, 0.58) 0%, rgba(204, 251, 241, 0.24) 40%, transparent 72%);
+            transform: translate3d(-50%, -50%, 0);
+            opacity: 0;
+            transition: opacity 0.6s ease;
+            will-change: left, top, opacity;
+        }
+
+        /* Subtle organic SVG grain so gradients look silky without banding */
+        .grain-overlay {
+            position: absolute;
+            inset: 0;
+            opacity: 0.028;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 240 240' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+            background-size: 240px 240px;
+        }
+
+        /* Crisp one-shot card entrance */
+        @keyframes cardEnter {
+            from {
+                opacity: 0;
+                transform: translate3d(0, 14px, 0) scale(0.99);
+            }
+            to {
+                opacity: 1;
+                transform: translate3d(0, 0, 0) scale(1);
+            }
+        }
+
+        .card-enter {
+            animation: cardEnter 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+
+        .login-card {
+            background-color: var(--surface-card);
+            box-shadow:
+                0 24px 60px -20px rgba(15, 23, 42, 0.14),
+                0 8px 20px -10px rgba(0, 118, 118, 0.08),
+                0 0 0 1px rgba(15, 23, 42, 0.06);
+        }
+
+        .btn-brand {
+            background-color: var(--brand);
+            box-shadow: 0 6px 16px -6px rgba(0, 118, 118, 0.48);
+        }
+
+        .btn-brand:hover {
+            background-color: var(--brand-hover);
+            box-shadow: 0 10px 22px -6px rgba(0, 118, 118, 0.54);
+        }
+
+        .btn-brand:active {
+            background-color: var(--brand-active);
+            transform: translateY(0.5px);
+        }
+
+        /* Respect reduced motion preferences */
+        @media (prefers-reduced-motion: reduce) {
+            .mesh-field,
+            .light-band,
+            .card-enter {
+                animation: none !important;
+            }
+            .pointer-glow {
+                display: none !important;
+            }
+        }
+
         /* Prevent iOS Safari auto-zoom on input focus */
         @media (max-width: 639px) {
             input {
@@ -66,158 +270,154 @@
     </style>
 </head>
 
-<body
-    class="h-full flex flex-col justify-center py-10 sm:py-16 sm:px-6 lg:px-8 bg-[#F4F7F7] text-[#1C2B2B] font-sans antialiased selection:bg-[#008080] selection:text-white">
+<body class="h-full min-h-screen text-slate-900 font-sans antialiased overflow-x-hidden lg:overflow-hidden selection:bg-[#007676] selection:text-white">
+    {% set c_obj = company or get_company() %}
 
-    <!-- Central Wrapper -->
-    <div class="sm:mx-auto sm:w-full sm:max-w-[420px] px-4 sm:px-0">
-
-        <!-- Brand Header Section -->
-        <div class="text-center mb-6">
-            <!-- Logo Container with Teal Border (#B3E3E3) -->
-            <div
-                class="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-white border border-[#B3E3E3] shadow-xs mb-3.5 p-2">
-                <img src="{{ (company or get_company()).logo_url or '/static/images/icon.jpeg' }}" alt="Logo"
-                    class="w-full h-full object-contain rounded-xl" onerror="this.src='/static/images/icon.jpeg'">
-            </div>
-
-            <!-- Headline -->
-            <h1 class="text-2xl sm:text-3xl font-bold tracking-tight text-[#1C2B2B] font-heading">
-                {{ (company or get_company()).name }}
-            </h1>
-
-            <!-- Subtitle -->
-            {% if (company or get_company()).tagline %}
-            <p class="text-xs sm:text-sm text-[#6B7F7F] mt-1 font-medium">
-                {{ (company or get_company()).tagline }}
-            </p>
-            {% endif %}
-        </div>
-
-        <!-- Main Login Card: Pure White with Teal Light Border (#B3E3E3) -->
-        <div class="bg-white py-7 px-6 sm:px-8 rounded-2xl border border-[#B3E3E3] shadow-sm">
-
-            <div class="mb-5 pb-3.5 border-b border-[#F4F7F7]">
-                <h2 class="text-lg font-bold text-[#1C2B2B] font-heading">
-                    Sign In
-                </h2>
-                <p class="text-xs text-[#6B7F7F] mt-0.5">
-                    Please enter your work credentials to access your account.
-                </p>
-            </div>
-
-            <!-- Error Flash Notification: Alert Red (#E53E3E) -->
-            {% set raw_err = error or request.query_params.get('error') %}
-            {% set err_msg = None if (raw_err and ('Please log in' in raw_err or 'Not authenticated' in raw_err)) else raw_err %}
-            {% if err_msg %}
-            <div
-                class="mb-4 bg-rose-50 border border-[#E53E3E]/40 rounded-xl p-3.5 flex items-start space-x-2.5 text-xs text-[#E53E3E] font-semibold">
-                <i data-lucide="alert-circle" class="w-4 h-4 text-[#E53E3E] shrink-0 mt-0.5"></i>
-                <span class="flex-1 leading-relaxed">{{ err_msg }}</span>
-            </div>
-            {% endif %}
-
-            <!-- Success Flash Notification: Foam Green (#E8F7F7) + Dark Teal (#005050) -->
-            {% set succ_msg = success or request.query_params.get('success') %}
-            {% if succ_msg %}
-            <div
-                class="mb-4 bg-[#E8F7F7] border border-[#B3E3E3] rounded-xl p-3.5 flex items-start space-x-2.5 text-xs text-[#005050] font-semibold">
-                <i data-lucide="check-circle-2" class="w-4 h-4 text-[#008080] shrink-0 mt-0.5"></i>
-                <span class="flex-1 leading-relaxed">{{ succ_msg }}</span>
-            </div>
-            {% endif %}
-
-            <!-- Login Form -->
-            <form id="loginForm" action="/login" method="POST" class="space-y-4" onsubmit="handleLoginSubmit(event)">
-
-                <!-- Work Email Field -->
-                <div>
-                    <label for="email"
-                        class="block text-xs font-bold uppercase tracking-wider text-[#1C2B2B] mb-1.5 font-sans">
-                        Work Email
-                    </label>
-                    <div class="relative">
-                        <div
-                            class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#6B7F7F]">
-                            <i data-lucide="mail" class="w-4 h-4"></i>
-                        </div>
-                        <input type="email" name="email" id="email" required autocomplete="email"
-                            placeholder="name@company.com"
-                            class="w-full text-xs sm:text-sm bg-white border border-[#B3E3E3] hover:border-[#80C7C7] rounded-xl pl-10 pr-3.5 py-2.5 text-[#1C2B2B] placeholder:text-[#6B7F7F] focus:bg-white focus:outline-none focus:border-[#008080] focus:ring-3 focus:ring-[#E0F4F4] transition-all font-sans">
-                    </div>
-                </div>
-
-                <!-- Password Field -->
-                <div>
-                    <div class="flex items-center justify-between mb-1.5">
-                        <label for="password"
-                            class="block text-xs font-bold uppercase tracking-wider text-[#1C2B2B] font-sans">
-                            Password
-                        </label>
-                        <a href="/forgot-password"
-                            class="text-xs font-semibold text-[#008080] hover:text-[#006666] hover:underline transition-colors">
-                            Forgot password?
-                        </a>
-                    </div>
-                    <div class="relative">
-                        <div
-                            class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-[#6B7F7F]">
-                            <i data-lucide="lock" class="w-4 h-4"></i>
-                        </div>
-                        <input type="password" name="password" id="password" required autocomplete="current-password"
-                            placeholder="Enter your password"
-                            class="w-full text-xs sm:text-sm bg-white border border-[#B3E3E3] hover:border-[#80C7C7] rounded-xl pl-10 pr-10 py-2.5 text-[#1C2B2B] placeholder:text-[#6B7F7F] focus:bg-white focus:outline-none focus:border-[#008080] focus:ring-3 focus:ring-[#E0F4F4] transition-all font-sans">
-                        <button type="button" onclick="togglePasswordVisibility()" tabindex="-1"
-                            aria-label="Toggle password visibility"
-                            class="absolute inset-y-0 right-0 pr-3.5 flex items-center text-[#6B7F7F] hover:text-[#1C2B2B] focus:outline-none transition-colors">
-                            <i data-lucide="eye" id="password-toggle-icon" class="w-4 h-4"></i>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Submit Button: company Teal (#008080) -> Hover Teal Deep (#006666) -->
-                <div class="pt-2">
-                    <button type="submit" id="submitBtn"
-                        class="w-full h-11 flex items-center justify-center py-2.5 px-4 rounded-xl text-sm font-bold tracking-wide text-white bg-[#008080] hover:bg-[#006666] active:bg-[#004444] shadow-sm shadow-[#008080]/20 hover:shadow transition-all focus:outline-none focus:ring-3 focus:ring-[#E0F4F4] cursor-pointer">
-                        <span id="submitText" class="flex items-center space-x-2">
-                            <i data-lucide="log-in" id="submitIcon" class="w-4 h-4 mr-1"></i>
-                            <span>Sign In</span>
-                        </span>
-                        <span id="submitSpinner" class="hidden flex items-center space-x-2">
-                            <svg class="animate-spin w-4 h-4 text-white mr-2" xmlns="http://www.w3.org/2000/svg"
-                                fill="none" viewBox="0 0 24 24">
-                                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor"
-                                    stroke-width="4"></circle>
-                                <path class="opacity-75" fill="currentColor"
-                                    d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
-                                </path>
-                            </svg>
-                            <span>Signing in...</span>
-                        </span>
-                    </button>
-                </div>
-            </form>
-
-            <!-- Card Bottom Note: Teal Mist (#E0F4F4) with Deep Forest (#1C2B2B) -->
-            <div
-                class="mt-6 pt-4 border-t border-[#F4F7F7] flex items-center justify-center space-x-2 text-xs text-[#6B7F7F]">
-                <div class="w-2 h-2 rounded-full bg-[#008080]"></div>
-                <span>Secured with role-based access control</span>
-            </div>
-
-        </div>
-
-        <!-- Bottom Footer: Slate (#6B7F7F) with JetBrains Mono font -->
-        <div class="text-center mt-6 text-xs text-[#6B7F7F] font-mono">
-            <p>© {{ app_year }} {{ (company or get_company()).name }}. All rights reserved.</p>
-        </div>
-
+    <!-- Daylight Animated Fluid Mesh Backdrop -->
+    <div class="mesh-stage" aria-hidden="true">
+        <div class="mesh-field mesh-1"></div>
+        <div class="mesh-field mesh-2"></div>
+        <div class="mesh-field mesh-3"></div>
+        <div class="mesh-field mesh-4"></div>
+        <div class="mesh-field mesh-5"></div>
+        <div class="light-band"></div>
+        <div id="pointerGlow" class="pointer-glow"></div>
+        <div class="grain-overlay"></div>
     </div>
 
-    <!-- Scripts -->
+    <!-- Foreground Content Shell -->
+    <div class="relative z-10 min-h-screen lg:h-screen flex flex-col items-center justify-center px-5 py-8 sm:px-8">
+
+        <!-- Centered Brand Lockup + Crisp Sign-In Card -->
+        <main class="w-full max-w-[408px]">
+            <div class="card-enter">
+                <!-- Company lockup anchored directly above the card -->
+                <div class="flex items-center justify-center space-x-2.5 mb-5">
+                    <img src="{{ c_obj.logo_url or '/static/images/icon.jpeg' }}" alt="{{ c_obj.name }}"
+                        class="w-9 h-9 object-contain rounded-xl bg-white border border-slate-200/80 p-0.5 shadow-sm shrink-0"
+                        onerror="this.src='/static/images/icon.jpeg'">
+                    <span class="font-heading text-base font-semibold text-slate-800 tracking-tight truncate">
+                        {{ c_obj.name }}
+                    </span>
+                </div>
+
+                <div class="login-card rounded-2xl p-7 sm:p-9">
+                <!-- Heading -->
+                <div class="mb-7">
+                    <h1 class="font-heading text-[26px] font-semibold tracking-tight text-slate-900 leading-tight">
+                        Sign in
+                    </h1>
+                    <p class="text-sm text-slate-500 mt-1.5">
+                        {% if c_obj.tagline and c_obj.tagline|lower != 'test' %}
+                        {{ c_obj.tagline }}
+                        {% else %}
+                        Enter your work email and password.
+                        {% endif %}
+                    </p>
+                </div>
+
+                <!-- Error Flash -->
+                {% set raw_err = error or request.query_params.get('error') %}
+                {% set err_msg = None if (raw_err and ('Please log in' in raw_err or 'Not authenticated' in raw_err)) else raw_err %}
+                {% if err_msg %}
+                <div class="mb-5 bg-rose-50 border border-rose-200 rounded-xl px-3.5 py-2.5 flex items-start space-x-2.5 text-xs text-rose-700 font-semibold">
+                    <i data-lucide="alert-circle" class="w-4 h-4 text-rose-600 shrink-0 mt-0.5"></i>
+                    <span class="flex-1 leading-relaxed">{{ err_msg }}</span>
+                </div>
+                {% endif %}
+
+                <!-- Success Flash -->
+                {% set succ_msg = success or request.query_params.get('success') %}
+                {% if succ_msg %}
+                <div class="mb-5 bg-teal-50 border border-teal-200 rounded-xl px-3.5 py-2.5 flex items-start space-x-2.5 text-xs text-teal-800 font-semibold">
+                    <i data-lucide="check-circle-2" class="w-4 h-4 text-teal-700 shrink-0 mt-0.5"></i>
+                    <span class="flex-1 leading-relaxed">{{ succ_msg }}</span>
+                </div>
+                {% endif %}
+
+                <!-- Login Form -->
+                <form id="loginForm" action="/login" method="POST" class="space-y-4" onsubmit="handleLoginSubmit()">
+                    <div>
+                        <label for="email" class="block text-xs font-semibold text-slate-700 mb-1.5">
+                            Work email
+                        </label>
+                        <input type="email" name="email" id="email" required autofocus autocomplete="email"
+                            placeholder="you@company.com"
+                            class="w-full h-11 text-sm bg-white border border-slate-300 hover:border-slate-400 rounded-xl px-3.5 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#007676] focus:ring-[3px] focus:ring-[#007676]/15 transition-all">
+                    </div>
+
+                    <div>
+                        <div class="flex items-center justify-between mb-1.5">
+                            <label for="password" class="block text-xs font-semibold text-slate-700">
+                                Password
+                            </label>
+                            <a href="/forgot-password"
+                                class="text-xs font-semibold text-[#007676] hover:text-[#005e5e] hover:underline transition-colors">
+                                Forgot password?
+                            </a>
+                        </div>
+                        <div class="relative">
+                            <input type="password" name="password" id="password" required autocomplete="current-password"
+                                placeholder="Enter your password"
+                                class="w-full h-11 text-sm bg-white border border-slate-300 hover:border-slate-400 rounded-xl pl-3.5 pr-10 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#007676] focus:ring-[3px] focus:ring-[#007676]/15 transition-all">
+                            <button type="button" onclick="togglePasswordVisibility()" tabindex="-1"
+                                aria-label="Toggle password visibility"
+                                class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-700 focus:outline-none transition-colors cursor-pointer">
+                                <i data-lucide="eye" id="password-toggle-icon" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="pt-2">
+                        <button type="submit" id="submitBtn"
+                            class="btn-brand group w-full h-11 flex items-center justify-center rounded-xl text-sm font-semibold text-white transition-all focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-[#007676] cursor-pointer">
+                            <span id="submitText">Sign in</span>
+                            <span id="submitSpinner" class="hidden flex items-center space-x-2">
+                                <svg class="animate-spin w-4 h-4 text-white" xmlns="http://www.w3.org/2000/svg"
+                                    fill="none" viewBox="0 0 24 24">
+                                    <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor"
+                                        stroke-width="4"></circle>
+                                    <path class="opacity-75" fill="currentColor"
+                                        d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z">
+                                    </path>
+                                </svg>
+                                <span>Signing in...</span>
+                            </span>
+                        </button>
+                    </div>
+                </form>
+
+                {% if c_obj.support_email %}
+                <p class="mt-6 pt-5 border-t border-slate-100 text-center text-xs text-slate-500">
+                    Trouble signing in? Email
+                    <a href="mailto:{{ c_obj.support_email }}"
+                        class="font-semibold text-slate-700 hover:text-[#007676] hover:underline transition-colors">
+                        {{ c_obj.support_email }}
+                    </a>
+                </p>
+                {% endif %}
+                </div>
+            </div>
+        </main>
+    </div>
+
     <script>
         document.addEventListener('DOMContentLoaded', function () {
             lucide.createIcons();
+            initPointerGlow();
+        });
+
+        // Restore button state if navigating back via bfcache
+        window.addEventListener('pageshow', function () {
+            const btn = document.getElementById('submitBtn');
+            const text = document.getElementById('submitText');
+            const spinner = document.getElementById('submitSpinner');
+            if (btn) {
+                btn.disabled = false;
+                btn.classList.remove('opacity-80', 'cursor-not-allowed');
+            }
+            if (text) text.classList.remove('hidden');
+            if (spinner) spinner.classList.add('hidden');
         });
 
         function togglePasswordVisibility() {
@@ -235,7 +435,7 @@
             lucide.createIcons();
         }
 
-        function handleLoginSubmit(event) {
+        function handleLoginSubmit() {
             const btn = document.getElementById('submitBtn');
             const text = document.getElementById('submitText');
             const spinner = document.getElementById('submitSpinner');
@@ -246,6 +446,46 @@
             }
             if (text) text.classList.add('hidden');
             if (spinner) spinner.classList.remove('hidden');
+        }
+
+        // Smooth daylight pointer spotlight (disabled on touch/reduced motion)
+        function initPointerGlow() {
+            const glow = document.getElementById('pointerGlow');
+            if (!glow) return;
+            const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+            const finePointer = window.matchMedia && window.matchMedia('(pointer: fine)').matches;
+            if (reduced || !finePointer) return;
+
+            let x = window.innerWidth * 0.5;
+            let y = window.innerHeight * 0.5;
+            let tx = x;
+            let ty = y;
+            let active = false;
+
+            function tick() {
+                x += (tx - x) * 0.08;
+                y += (ty - y) * 0.08;
+                glow.style.left = x.toFixed(1) + 'px';
+                glow.style.top = y.toFixed(1) + 'px';
+                if (active) {
+                    window.requestAnimationFrame(tick);
+                }
+            }
+
+            window.addEventListener('pointermove', function (e) {
+                tx = e.clientX;
+                ty = e.clientY;
+                glow.style.opacity = '1';
+                if (!active) {
+                    active = true;
+                    window.requestAnimationFrame(tick);
+                }
+            }, { passive: true });
+
+            document.addEventListener('mouseleave', function () {
+                glow.style.opacity = '0';
+                active = false;
+            });
         }
     </script>
 </body>

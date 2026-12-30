@@ -131,7 +131,7 @@
     
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <!-- KPI 1: Leave Entitlements & Balances (Interactive trigger for Quota Breakdown Modal) -->
-        <div onclick="openQuotaBreakdownModal()" class="bg-white rounded-xl p-4 sm:p-5 border border-slate-200/80 hover:border-teal-400 hover:shadow-md transition-all cursor-pointer group flex items-center justify-between" title="Click to inspect category-by-category leave quota breakdown">
+        <div onclick="openQuotaBreakdownModal()" class="bg-white rounded-xl p-4 sm:p-5 border border-slate-200/80 border-t-[3px] border-t-teal-600 hover:border-teal-400 hover:border-t-teal-600 hover:shadow-md transition-all cursor-pointer group flex items-center justify-between" title="Click to inspect category-by-category leave quota breakdown">
             <div>
                 <div class="flex items-center space-x-1.5">
                     <p class="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider font-heading">Leave Entitlements</p>
@@ -147,13 +147,13 @@
                     <span>Click to inspect quotas →</span>
                 </div>
             </div>
-            <div class="w-11 h-11 rounded-xl bg-teal-50 group-hover:bg-teal-100 border border-teal-200/80 text-teal-700 flex items-center justify-center shrink-0 transition-colors shadow-2xs">
+            <div class="w-11 h-11 rounded-xl bg-teal-600 group-hover:bg-teal-700 text-white flex items-center justify-center shrink-0 transition-colors shadow-sm">
                 <i data-lucide="pie-chart" class="w-5 h-5"></i>
             </div>
         </div>
 
         <!-- KPI 2: Used Days -->
-        <div class="bg-white rounded-xl p-4 sm:p-5 border border-slate-200/80 shadow-2xs flex items-center justify-between">
+        <div class="bg-white rounded-xl p-4 sm:p-5 border border-slate-200/80 border-t-[3px] border-t-slate-600 shadow-2xs flex items-center justify-between">
             <div>
                 <p class="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider font-heading">Leaves Availed</p>
                 <div class="flex items-baseline space-x-1.5 mt-1">
@@ -166,13 +166,13 @@
                     <i data-lucide="calendar-check" class="w-3 h-3 mr-1 text-slate-400"></i> Approved Time-Off
                 </div>
             </div>
-            <div class="w-11 h-11 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 flex items-center justify-center shrink-0">
+            <div class="w-11 h-11 rounded-xl bg-slate-600 text-white shadow-sm flex items-center justify-center shrink-0">
                 <i data-lucide="check-square" class="w-5 h-5"></i>
             </div>
         </div>
 
         <!-- KPI 3: Pending Approvals -->
-        <div class="bg-white rounded-xl p-4 sm:p-5 border border-slate-200/80 shadow-2xs flex items-center justify-between">
+        <div class="bg-white rounded-xl p-4 sm:p-5 border border-t-[3px] shadow-2xs flex items-center justify-between {% if total_pending_all > 0 %}border-amber-300 border-t-amber-600 bg-amber-50/40{% else %}border-slate-200/80 border-t-slate-300{% endif %}">
             <div>
                 <p class="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider font-heading">Pending Requests</p>
                 <div class="flex items-baseline space-x-1.5 mt-1">
@@ -189,14 +189,14 @@
                     {% endif %}
                 </div>
             </div>
-            <div class="w-11 h-11 rounded-xl {% if total_pending_all > 0 %}bg-amber-50 border border-amber-200/80 text-amber-700{% else %}bg-slate-50 border border-slate-200 text-slate-500{% endif %} flex items-center justify-center shrink-0">
+            <div class="w-11 h-11 rounded-xl {% if total_pending_all > 0 %}bg-amber-600 text-white shadow-sm{% else %}bg-slate-100 border border-slate-200 text-slate-400{% endif %} flex items-center justify-center shrink-0">
                 <i data-lucide="hourglass" class="w-5 h-5"></i>
             </div>
         </div>
 
         <!-- KPI 4: Approved WFH Days -->
         {% set my_wfh_approved = my_wfh|selectattr('status', 'equalto', 'approved')|list %}
-        <div class="bg-white rounded-xl p-4 sm:p-5 border border-slate-200/80 shadow-2xs flex items-center justify-between">
+        <div class="bg-white rounded-xl p-4 sm:p-5 border border-slate-200/80 border-t-[3px] border-t-sky-600 shadow-2xs flex items-center justify-between">
             <div>
                 <p class="text-[11px] sm:text-xs font-bold text-slate-500 uppercase tracking-wider font-heading">Remote / WFH Days</p>
                 <div class="flex items-baseline space-x-1.5 mt-1">
@@ -209,7 +209,7 @@
                     <i data-lucide="map-pin-off" class="w-3 h-3 mr-1 text-teal-600"></i> Geofence Bypass Active
                 </div>
             </div>
-            <div class="w-11 h-11 rounded-xl bg-teal-50 border border-teal-200/80 text-teal-800 flex items-center justify-center shrink-0">
+            <div class="w-11 h-11 rounded-xl bg-sky-600 text-white shadow-sm flex items-center justify-center shrink-0">
                 <i data-lucide="home" class="w-5 h-5"></i>
             </div>
         </div>
@@ -444,7 +444,7 @@
             <!-- Sub-Pane 1: Pending Leaves Approvals (Horizontal Single View) -->
             <div id="approval-subpane-leaves" class="approval-subpane space-y-3">
 
-                <div class="overflow-x-auto rounded-xl border border-slate-200">
+                <div class="overflow-x-auto table-scroll-viewport rounded-xl border border-slate-200">
                     <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
                         <thead class="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] tracking-wider font-heading">
                             <tr>
@@ -536,7 +536,7 @@
             <!-- Sub-Pane 2: Pending WFH Approvals (Horizontal Single View) -->
             <div id="approval-subpane-wfh" class="approval-subpane space-y-3 hidden">
 
-                <div class="overflow-x-auto rounded-xl border border-slate-200">
+                <div class="overflow-x-auto table-scroll-viewport rounded-xl border border-slate-200">
                     <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
                         <thead class="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] tracking-wider font-heading">
                             <tr>
@@ -1608,8 +1608,8 @@
         <!-- Modal Header -->
         <div class="px-6 py-4 bg-slate-50/90 border-b border-slate-200 flex items-center justify-between shrink-0">
             <div class="flex items-center space-x-3 min-w-0">
-                <div class="w-10 h-10 rounded-xl bg-teal-100 text-teal-800 flex items-center justify-center font-bold shrink-0 shadow-2xs border border-teal-200/80">
-                    <i data-lucide="pie-chart" class="w-5 h-5 text-teal-700"></i>
+                <div class="w-10 h-10 rounded-xl bg-teal-600 text-white flex items-center justify-center font-bold shrink-0 shadow-sm">
+                    <i data-lucide="pie-chart" class="w-5 h-5 text-white"></i>
                 </div>
                 <div class="min-w-0">
                     <div class="flex items-center space-x-2 flex-wrap">
@@ -3503,8 +3503,8 @@
 <div id="revoke-modal" class="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs hidden items-center justify-center p-4">
     <div class="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl p-6 space-y-4 animate-fadeIn">
         <div class="flex items-center space-x-3 text-rose-600">
-            <div class="w-10 h-10 rounded-xl bg-rose-50 flex items-center justify-center border border-rose-200 shrink-0">
-                <i data-lucide="alert-triangle" class="w-5 h-5 text-rose-600"></i>
+            <div class="w-10 h-10 rounded-xl bg-rose-600 text-white flex items-center justify-center shadow-sm shrink-0">
+                <i data-lucide="alert-triangle" class="w-5 h-5 text-white"></i>
             </div>
             <div>
                 <h3 class="text-base font-bold text-slate-900 font-heading">Revoke Approved Record</h3>

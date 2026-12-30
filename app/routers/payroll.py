@@ -101,8 +101,36 @@ async def list_payroll(
         query = query.filter(Payslip.year == year)
 
     # Status filter (Team Oversight only)
+    summary_base_query = query
     if selected_scope == "team" and status and status.strip() and status.lower() != "all":
         query = query.filter(Payslip.status == status.strip().lower())
+
+    # Monthly Run Summary (Team Oversight only, ignores status filter so step counts stay visible)
+    payroll_summary = {
+        "draft": 0,
+        "finalized": 0,
+        "paid": 0,
+        "total": 0,
+        "net_total": 0.0,
+    }
+    if selected_scope == "team":
+        from sqlalchemy import case
+        summary_row = summary_base_query.with_entities(
+            func.count(Payslip.id),
+            func.coalesce(func.sum(case((Payslip.status == "draft", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((Payslip.status == "finalized", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((Payslip.status == "paid", 1), else_=0)), 0),
+            func.coalesce(func.sum(Payslip.net_salary), 0.0),
+        ).first()
+        if summary_row:
+            tot, drf, fin, pd, net_sum = summary_row
+            payroll_summary = {
+                "total": int(tot or 0),
+                "draft": int(drf or 0),
+                "finalized": int(fin or 0),
+                "paid": int(pd or 0),
+                "net_total": float(net_sum or 0.0),
+            }
 
     query = query.order_by(Payslip.year.desc(), Payslip.month.desc(), Employee.name.asc())
 
@@ -144,6 +172,7 @@ async def list_payroll(
         "selected_dept": dept_id or 0,
         "selected_scope": selected_scope,
         "can_toggle_scope": can_toggle_scope,
+        "payroll_summary": payroll_summary,
         "q": q or "",
         "flash_msg": msg,
         "flash_msg_type": msg_type,

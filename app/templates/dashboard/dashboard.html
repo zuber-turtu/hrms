@@ -1,495 +1,867 @@
 {% extends "base.html" %}
 
-{% block title %}Dashboard — {{ (company or get_company()).name }}{% endblock %}
 {% block header_title %}Dashboard{% endblock %}
 
+{% block extra_head %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+{% endblock %}
+
 {% block content %}
-<div class="space-y-6">
+{% set is_oversight = user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
+{% set is_manager = user.role == 'manager' %}
+{% set is_employee = user.role not in ['super_admin', 'admin', 'hr', 'hr_admin', 'manager'] %}
+{% set has_personal = user.role not in ['super_admin', 'admin'] %}
+{% set currency = (company or get_company()).currency_symbol or '₹' %}
+
+<div class="space-y-4">
 
     {% if unassigned_zone_notice %}
-    <div class="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start space-x-3">
-        <i data-lucide="alert-circle" class="w-4 h-4 text-amber-700 mt-0.5 shrink-0"></i>
-        <div class="text-xs text-amber-900">
-            <span class="font-bold">No Operating Zone Assigned Yet:</span> Your account is scoped to a specific zone, but no zone or employees have been assigned to you yet. Once an Admin assigns your zone or staff, your team metrics will appear here.
+    <div
+        class="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex items-start space-x-3 text-xs text-amber-900">
+        <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-600 shrink-0 mt-0.5"></i>
+        <p><strong>Zone Not Assigned:</strong> Your HR profile is scoped to <em>Zone Only</em> without an assigned zone.
+            Contact Admin to assign your zone so team records and approvals appear here.</p>
+    </div>
+    {% endif %}
+
+    <!-- 1. Compact 1-Line Greeting Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-1">
+        <div class="min-w-0">
+            <h2 class="text-lg sm:text-xl font-bold font-heading text-slate-900 tracking-tight break-words">
+                {{ greeting }}, {{ user.name }}
+            </h2>
+            <p class="text-xs text-slate-500 font-medium mt-0.5">
+                {{ today.strftime('%A, %d %B %Y') }}
+                <span class="mx-1.5 text-slate-300">•</span>
+                <span class="capitalize">{{ user.role.replace('_', ' ') }}</span>
+                {% if user.zone %}
+                <span class="mx-1.5 text-slate-300">•</span>
+                <span>{{ user.zone.name }}</span>
+                {% endif %}
+            </p>
+        </div>
+
+        {% if has_personal %}
+        <a href="/attendance?scope=my" class="inline-flex items-center self-start sm:self-auto px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors shrink-0
+            {% if attendance_today and attendance_today.check_in and not attendance_today.check_out %}bg-emerald-50 text-emerald-800 border-emerald-200 hover:bg-emerald-100
+            {% elif attendance_today and attendance_today.check_out %}bg-slate-100 text-slate-700 border-slate-200 hover:bg-slate-200
+            {% else %}bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100{% endif %}">
+            <span class="w-2 h-2 rounded-full mr-2
+                {% if attendance_today and attendance_today.check_in and not attendance_today.check_out %}bg-emerald-500
+                {% elif attendance_today and attendance_today.check_out %}bg-slate-400
+                {% else %}bg-amber-500{% endif %}"></span>
+            {% if attendance_today and attendance_today.check_in and not attendance_today.check_out %}
+            Checked in {{ attendance_today.check_in.strftime('%I:%M %p') }}
+            {% elif attendance_today and attendance_today.check_out %}
+            Checked out {{ attendance_today.check_out.strftime('%I:%M %p') }}
+            {% else %}
+            Not checked in yet
+            {% endif %}
+        </a>
+        {% endif %}
+    </div>
+
+    <!-- 2. Role-Based Clickable KPI Strip -->
+    {% if is_oversight %}
+    <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
+        <a href="/employees"
+            class="kpi-card bg-white rounded-xl p-4 border border-slate-200 border-t-[3px] border-t-teal-600 hover:border-teal-400 hover:border-t-teal-600 shadow-card flex items-center justify-between transition-all">
+            <div>
+                <p class="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">Active Staff</p>
+                <p class="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">{{ stats.get('total_employees',
+                    0) }}</p>
+            </div>
+            <div
+                class="w-9 h-9 rounded-lg bg-teal-600 text-white shadow-sm flex items-center justify-center shrink-0">
+                <i data-lucide="users" class="w-4 h-4"></i>
+            </div>
+        </a>
+
+        <a href="/attendance"
+            class="kpi-card bg-white rounded-xl p-4 border border-slate-200 border-t-[3px] border-t-emerald-600 hover:border-emerald-400 hover:border-t-emerald-600 shadow-card flex items-center justify-between transition-all">
+            <div>
+                <p class="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">Present Today</p>
+                <p class="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">{{ stats.get('present_today',
+                    0) }}</p>
+                {% if stats.get('wfh_today', 0) > 0 or stats.get('remote_today', 0) > 0 %}
+                <p class="text-[10.5px] text-teal-700 font-semibold mt-0.5">
+                    {% if stats.get('wfh_today', 0) > 0 %}{{ stats.get('wfh_today', 0) }} WFH{% endif %}{% if stats.get('wfh_today', 0) > 0 and stats.get('remote_today', 0) > 0 %} · {% endif %}{% if stats.get('remote_today', 0) > 0 %}<span class="text-purple-700">{{ stats.get('remote_today', 0) }} Remote</span>{% endif %}
+                </p>
+                {% endif %}
+            </div>
+            <div
+                class="w-9 h-9 rounded-lg bg-emerald-600 text-white shadow-sm flex items-center justify-center shrink-0">
+                <i data-lucide="user-check" class="w-4 h-4"></i>
+            </div>
+        </a>
+
+        {% set p_app = stats.get('pending_approvals', 0) %}
+        <a href="/leaves?scope=team&tab=approvals"
+            class="kpi-card rounded-xl p-4 border border-t-[3px] shadow-card flex items-center justify-between transition-all {% if p_app > 0 %}bg-amber-50/60 border-amber-300 border-t-amber-600 hover:border-amber-400 hover:border-t-amber-600{% else %}bg-white border-slate-200 border-t-slate-300 hover:border-slate-300{% endif %}">
+            <div>
+                <p
+                    class="text-[10.5px] font-bold uppercase tracking-wider {% if p_app > 0 %}text-amber-800{% else %}text-slate-500{% endif %}">
+                    Pending Approvals</p>
+                <p
+                    class="text-2xl font-bold font-mono tabular-nums {% if p_app > 0 %}text-amber-700{% else %}text-slate-900{% endif %} mt-1">
+                    {{ p_app }}</p>
+            </div>
+            <div
+                class="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 {% if p_app > 0 %}bg-amber-600 text-white shadow-sm{% else %}bg-slate-100 text-slate-400 border border-slate-200{% endif %}">
+                <i data-lucide="calendar-clock" class="w-4 h-4"></i>
+            </div>
+        </a>
+
+        {% set p_doc = stats.get('pending_docs', 0) %}
+        <a href="/documents/compliance"
+            class="kpi-card rounded-xl p-4 border border-t-[3px] shadow-card flex items-center justify-between transition-all {% if p_doc > 0 %}bg-amber-50/60 border-amber-300 border-t-amber-600 hover:border-amber-400 hover:border-t-amber-600{% else %}bg-white border-slate-200 border-t-slate-300 hover:border-slate-300{% endif %}">
+            <div>
+                <p
+                    class="text-[10.5px] font-bold uppercase tracking-wider {% if p_doc > 0 %}text-amber-800{% else %}text-slate-500{% endif %}">
+                    Pending KYC</p>
+                <p
+                    class="text-2xl font-bold font-mono tabular-nums {% if p_doc > 0 %}text-amber-700{% else %}text-slate-900{% endif %} mt-1">
+                    {{ p_doc }}</p>
+            </div>
+            <div
+                class="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 {% if p_doc > 0 %}bg-amber-600 text-white shadow-sm{% else %}bg-slate-100 text-slate-400 border border-slate-200{% endif %}">
+                <i data-lucide="file-check-2" class="w-4 h-4"></i>
+            </div>
+        </a>
+
+        {% set p_pay = stats.get('draft_payslips', 0) %}
+        <a href="/payroll?status=draft"
+            class="kpi-card col-span-2 md:col-span-1 rounded-xl p-4 border border-t-[3px] shadow-card flex items-center justify-between transition-all {% if p_pay > 0 %}bg-teal-50/50 border-teal-300 border-t-teal-600 hover:border-teal-400 hover:border-t-teal-600{% else %}bg-white border-slate-200 border-t-slate-300 hover:border-slate-300{% endif %}">
+            <div>
+                <p
+                    class="text-[10.5px] font-bold uppercase tracking-wider {% if p_pay > 0 %}text-teal-800{% else %}text-slate-500{% endif %}">
+                    Draft Payslips</p>
+                <p
+                    class="text-2xl font-bold font-mono tabular-nums {% if p_pay > 0 %}text-teal-800{% else %}text-slate-900{% endif %} mt-1">
+                    {{ p_pay }}</p>
+            </div>
+            <div
+                class="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 {% if p_pay > 0 %}bg-teal-600 text-white shadow-sm{% else %}bg-slate-100 text-slate-400 border border-slate-200{% endif %}">
+                <i data-lucide="wallet" class="w-4 h-4"></i>
+            </div>
+        </a>
+    </div>
+
+    {% elif is_manager %}
+    {% set tb = chart_data.get('today_breakdown', {}) %}
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <a href="/employees"
+            class="kpi-card bg-white rounded-xl p-4 border border-slate-200 border-t-[3px] border-t-teal-600 hover:border-teal-400 hover:border-t-teal-600 shadow-card flex items-center justify-between transition-all">
+            <div>
+                <p class="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">Team Size</p>
+                <p class="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">{{ stats.get('team_count', 0)
+                    }}</p>
+            </div>
+            <div
+                class="w-9 h-9 rounded-lg bg-teal-600 text-white shadow-sm flex items-center justify-center shrink-0">
+                <i data-lucide="users" class="w-4 h-4"></i>
+            </div>
+        </a>
+
+        <a href="/attendance?scope=team"
+            class="kpi-card bg-white rounded-xl p-4 border border-slate-200 border-t-[3px] border-t-emerald-600 hover:border-emerald-400 hover:border-t-emerald-600 shadow-card flex items-center justify-between transition-all">
+            <div>
+                <p class="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">Present Today</p>
+                <p class="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">{{ (tb.get('office', 0) +
+                    tb.get('wfh', 0) + tb.get('remote', 0)) }}</p>
+            </div>
+            <div
+                class="w-9 h-9 rounded-lg bg-emerald-600 text-white shadow-sm flex items-center justify-center shrink-0">
+                <i data-lucide="user-check" class="w-4 h-4"></i>
+            </div>
+        </a>
+
+        <a href="/leaves?scope=team&tab=today_status"
+            class="kpi-card bg-white rounded-xl p-4 border border-slate-200 border-t-[3px] border-t-sky-600 hover:border-sky-400 hover:border-t-sky-600 shadow-card flex items-center justify-between transition-all">
+            <div>
+                <p class="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">On Leave / WFH</p>
+                <p class="text-2xl font-bold font-mono tabular-nums text-slate-900 mt-1">{{ tb.get('on_leave', 0) +
+                    tb.get('wfh', 0) }}</p>
+            </div>
+            <div
+                class="w-9 h-9 rounded-lg bg-sky-600 text-white shadow-sm flex items-center justify-center shrink-0">
+                <i data-lucide="calendar-off" class="w-4 h-4"></i>
+            </div>
+        </a>
+
+        {% set p_app = stats.get('pending_approvals', 0) %}
+        <a href="/leaves?scope=team&tab=approvals"
+            class="kpi-card rounded-xl p-4 border border-t-[3px] shadow-card flex items-center justify-between transition-all {% if p_app > 0 %}bg-amber-50/60 border-amber-300 border-t-amber-600 hover:border-amber-400 hover:border-t-amber-600{% else %}bg-white border-slate-200 border-t-slate-300 hover:border-slate-300{% endif %}">
+            <div>
+                <p
+                    class="text-[10.5px] font-bold uppercase tracking-wider {% if p_app > 0 %}text-amber-800{% else %}text-slate-500{% endif %}">
+                    Pending Approvals</p>
+                <p
+                    class="text-2xl font-bold font-mono tabular-nums {% if p_app > 0 %}text-amber-700{% else %}text-slate-900{% endif %} mt-1">
+                    {{ p_app }}</p>
+            </div>
+            <div
+                class="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 {% if p_app > 0 %}bg-amber-600 text-white shadow-sm{% else %}bg-slate-100 text-slate-400 border border-slate-200{% endif %}">
+                <i data-lucide="check-square" class="w-4 h-4"></i>
+            </div>
+        </a>
+    </div>
+
+    {% else %}
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <a href="/attendance?scope=my"
+            class="kpi-card bg-white rounded-xl p-4 border border-slate-200 border-t-[3px] border-t-teal-600 hover:border-teal-400 hover:border-t-teal-600 shadow-card flex items-center justify-between transition-all">
+            <div class="min-w-0">
+                <p class="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">Today's Shift</p>
+                {% if attendance_today and attendance_today.check_in and not attendance_today.check_out %}
+                <p class="text-lg font-bold font-heading text-emerald-700 mt-1 truncate">In Shift</p>
+                <p class="text-[10.5px] font-mono text-slate-500 mt-0.5">{{ attendance_today.check_in.strftime('%I:%M
+                    %p') }}</p>
+                {% elif attendance_today and attendance_today.check_out %}
+                <p class="text-lg font-bold font-heading text-slate-800 mt-1 truncate">Completed</p>
+                <p class="text-[10.5px] font-mono text-slate-500 mt-0.5">Out {{
+                    attendance_today.check_out.strftime('%I:%M %p') }}</p>
+                {% else %}
+                <p class="text-lg font-bold font-heading text-amber-700 mt-1 truncate">Not In</p>
+                <p class="text-[10.5px] text-slate-500 mt-0.5">Check in from topbar</p>
+                {% endif %}
+            </div>
+            <div
+                class="w-9 h-9 rounded-lg bg-teal-600 text-white shadow-sm flex items-center justify-center shrink-0">
+                <i data-lucide="clock" class="w-4 h-4"></i>
+            </div>
+        </a>
+
+        <a href="/attendance?scope=my"
+            class="kpi-card bg-white rounded-xl p-4 border border-slate-200 border-t-[3px] border-t-emerald-600 hover:border-emerald-400 hover:border-t-emerald-600 shadow-card flex items-center justify-between transition-all">
+            <div>
+                <p class="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">Paid Days (MTD)</p>
+                <p class="text-2xl font-bold font-mono tabular-nums text-emerald-700 mt-1">{{
+                    my_month_summary.get('days_worked', 0) }}</p>
+                <p class="text-[10.5px] text-slate-500 mt-0.5">of {{ my_month_summary.get('payable_days', 30) }} days
+                </p>
+            </div>
+            <div
+                class="w-9 h-9 rounded-lg bg-emerald-600 text-white shadow-sm flex items-center justify-center shrink-0">
+                <i data-lucide="calendar-check" class="w-4 h-4"></i>
+            </div>
+        </a>
+
+        {% set my_pd = stats.get('my_pending_docs', 0) %}
+        <a href="/my-documents"
+            class="kpi-card rounded-xl p-4 border border-t-[3px] shadow-card flex items-center justify-between transition-all {% if my_pd > 0 %}bg-amber-50/60 border-amber-300 border-t-amber-600 hover:border-amber-400 hover:border-t-amber-600{% else %}bg-white border-slate-200 border-t-slate-300 hover:border-slate-300{% endif %}">
+            <div>
+                <p
+                    class="text-[10.5px] font-bold uppercase tracking-wider {% if my_pd > 0 %}text-amber-800{% else %}text-slate-500{% endif %}">
+                    Pending Docs</p>
+                <p
+                    class="text-2xl font-bold font-mono tabular-nums {% if my_pd > 0 %}text-amber-700{% else %}text-slate-900{% endif %} mt-1">
+                    {{ my_pd }}</p>
+            </div>
+            <div
+                class="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 {% if my_pd > 0 %}bg-amber-600 text-white shadow-sm{% else %}bg-slate-100 text-slate-400 border border-slate-200{% endif %}">
+                <i data-lucide="file-check" class="w-4 h-4"></i>
+            </div>
+        </a>
+
+        {% set lp = stats.get('latest_payslip') %}
+        <a href="{% if lp %}/payroll/{{ lp.id }}/view{% else %}/payroll?scope=my{% endif %}"
+            class="kpi-card bg-white rounded-xl p-4 border border-slate-200 border-t-[3px] border-t-teal-600 hover:border-teal-400 hover:border-t-teal-600 shadow-card flex items-center justify-between transition-all">
+            <div class="min-w-0">
+                <p class="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">Latest Payslip</p>
+                {% if lp %}
+                <p class="text-lg font-bold font-mono tabular-nums text-slate-900 mt-1 truncate">{{ currency }} {{
+                    "{:,.0f}".format(lp.net_salary or 0) }}</p>
+                <p class="text-[10.5px] font-mono text-teal-700 mt-0.5">{{ "%02d" % lp.month }}/{{ lp.year }}</p>
+                {% else %}
+                <p class="text-lg font-bold font-heading text-slate-400 mt-1">None yet</p>
+                {% endif %}
+            </div>
+            <div
+                class="w-9 h-9 rounded-lg bg-teal-600 text-white shadow-sm flex items-center justify-center shrink-0">
+                <i data-lucide="receipt" class="w-4 h-4"></i>
+            </div>
+        </a>
+    </div>
+    {% endif %}
+
+    <!-- 3. Charts Row -->
+    {% if is_oversight or is_manager %}
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <!-- Donut: Today's Attendance Breakdown -->
+        <div class="lg:col-span-5 bg-white rounded-xl border border-slate-200 shadow-card p-5 flex flex-col">
+            <div class="flex items-center justify-between mb-3">
+                <h3 class="text-sm font-bold text-slate-900 font-heading">{% if is_manager %}Team Today{% else %}Today's
+                    Attendance{% endif %}</h3>
+                <span class="text-[11px] font-mono text-slate-400">{{ today.strftime('%d %b') }}</span>
+            </div>
+            {% set tb = chart_data.get('today_breakdown', {}) %}
+            <div class="flex flex-col items-center justify-center flex-1 gap-4">
+                <div class="relative w-[152px] h-[152px] shrink-0">
+                    <canvas id="attendanceDonutChart"></canvas>
+                    <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                        <span class="text-2xl font-bold font-mono tabular-nums text-slate-900 leading-none">{{
+                            tb.get('total', 0) }}</span>
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-1">Staff</span>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-x-6 gap-y-2 w-full max-w-[290px] text-xs">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="flex items-center gap-1.5 text-slate-600"><span
+                                class="w-2.5 h-2.5 rounded-full bg-[#008080] shrink-0"></span>Office</span>
+                        <span class="font-mono font-bold tabular-nums text-slate-900">{{ tb.get('office', 0) }}</span>
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="flex items-center gap-1.5 text-slate-600"><span
+                                class="w-2.5 h-2.5 rounded-full bg-[#14b8a6] shrink-0"></span>WFH</span>
+                        <span class="font-mono font-bold tabular-nums text-slate-900">{{ tb.get('wfh', 0) }}</span>
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="flex items-center gap-1.5 text-slate-600"><span
+                                class="w-2.5 h-2.5 rounded-full bg-[#8b5cf6] shrink-0"></span>Remote</span>
+                        <span class="font-mono font-bold tabular-nums text-slate-900">{{ tb.get('remote', 0) }}</span>
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="flex items-center gap-1.5 text-slate-600"><span
+                                class="w-2.5 h-2.5 rounded-full bg-[#f59e0b] shrink-0"></span>On Leave</span>
+                        <span class="font-mono font-bold tabular-nums text-slate-900">{{ tb.get('on_leave', 0) }}</span>
+                    </div>
+                    <div class="col-span-2 flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+                        <span class="flex items-center gap-1.5 text-slate-500"><span
+                                class="w-2.5 h-2.5 rounded-full bg-[#cbd5e1] shrink-0"></span>Not In</span>
+                        <span class="font-mono font-bold tabular-nums text-slate-700">{{ tb.get('not_checked_in', 0)
+                            }}</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bar Chart: 7-Day Attendance Trend -->
+        <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200 shadow-card p-5 flex flex-col">
+            <div class="flex items-center justify-between mb-3">
+                <h3 class="text-sm font-bold text-slate-900 font-heading">{% if is_manager %}Team 7-Day Trend{% else
+                    %}7-Day Attendance Trend{% endif %}</h3>
+                <span class="text-[11px] font-mono text-slate-400">Last 7 days · <strong class="text-slate-600">{{ tb.get('total', 0) }}</strong> staff</span>
+            </div>
+            <div class="relative flex-1 min-h-[210px]">
+                <canvas id="attendanceTrendChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    {% else %}
+    <!-- Employee Visuals Row: Month Breakdown + Leave Balances -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-5 bg-white rounded-xl border border-slate-200 shadow-card p-5 flex flex-col">
+            <div class="flex items-center justify-between mb-3">
+                <h3 class="text-sm font-bold text-slate-900 font-heading">My Month Breakdown</h3>
+                <span class="text-[11px] font-mono text-slate-400">{{ today.strftime('%b %Y') }}</span>
+            </div>
+            <div class="flex flex-col items-center justify-center flex-1 gap-4">
+                <div class="relative w-[152px] h-[152px] shrink-0">
+                    <canvas id="myMonthDonutChart"></canvas>
+                    <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                        <span class="text-2xl font-bold font-mono tabular-nums text-slate-900 leading-none">{{
+                            my_month_summary.get('days_worked', 0) }}</span>
+                        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mt-1">Paid
+                            Days</span>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-x-6 gap-y-2 w-full max-w-[300px] text-xs">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="flex items-center gap-1.5 text-slate-600"><span
+                                class="w-2.5 h-2.5 rounded-full bg-[#008080] shrink-0"></span>Attended</span>
+                        <span class="font-mono font-bold tabular-nums text-slate-900">{{
+                            my_month_summary.get('attended_days', 0) }}</span>
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="flex items-center gap-1.5 text-slate-600"><span
+                                class="w-2.5 h-2.5 rounded-full bg-[#10b981] shrink-0"></span>Paid Leave</span>
+                        <span class="font-mono font-bold tabular-nums text-slate-900">{{
+                            my_month_summary.get('paid_leave_days', 0) }}</span>
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="flex items-center gap-1.5 text-slate-600"><span
+                                class="w-2.5 h-2.5 rounded-full bg-[#94a3b8] shrink-0"></span>WO / Hol</span>
+                        <span class="font-mono font-bold tabular-nums text-slate-900">{{
+                            (my_month_summary.get('week_off_days_paid', 0) + my_month_summary.get('holiday_days_paid',
+                            0))|round(1) }}</span>
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="flex items-center gap-1.5 text-slate-600"><span
+                                class="w-2.5 h-2.5 rounded-full bg-[#f43f5e] shrink-0"></span>Unpaid</span>
+                        <span class="font-mono font-bold tabular-nums text-slate-900">{{
+                            my_month_summary.get('unpaid_leave_days', 0) }}</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="lg:col-span-7 bg-white rounded-xl border border-slate-200 shadow-card p-5 flex flex-col">
+            <div class="flex items-center justify-between mb-3">
+                <h3 class="text-sm font-bold text-slate-900 font-heading">My Leave Balances ({{ today.year }})</h3>
+                <a href="/leaves?scope=my" class="text-xs font-semibold text-teal-700 hover:underline">Apply &rarr;</a>
+            </div>
+            {% if my_leave_balances %}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 my-auto">
+                {% for bal in my_leave_balances[:6] %}
+                <div class="min-w-0">
+                    <div class="flex items-center justify-between gap-2 text-xs mb-1.5">
+                        <span class="font-semibold text-slate-800 truncate" title="{{ bal.name }}">{{ bal.code or
+                            bal.name }}</span>
+                        <span class="font-mono tabular-nums text-slate-500 shrink-0"><strong class="text-slate-900">{{
+                                bal.remaining|int if bal.remaining.is_integer() else bal.remaining }}</strong>/{{
+                            bal.allocated|int if bal.allocated.is_integer() else bal.allocated }}</span>
+                    </div>
+                    <div class="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div class="h-full rounded-full transition-all"
+                            style="width: {{ bal.pct_remaining }}%; background-color: {{ bal.color }};"></div>
+                    </div>
+                    <div class="flex items-center justify-between gap-2 text-[10.5px] text-slate-400 mt-1">
+                        <span class="truncate">{{ bal.name }}</span>
+                        <span class="shrink-0">
+                            {% if bal.used > 0 %}{{ bal.used|int if bal.used.is_integer() else bal.used }} used{% endif
+                            %}
+                            {% if bal.used > 0 and bal.pending > 0 %} · {% endif %}
+                            {% if bal.pending > 0 %}<span class="text-amber-600 font-semibold">{{ bal.pending|int if
+                                bal.pending.is_integer() else bal.pending }} pending</span>{% endif %}
+                        </span>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% if my_leave_balances|length > 6 %}
+            <a href="/leaves?scope=my" class="text-[11px] font-semibold text-teal-700 hover:underline mt-3 self-end">+{{
+                my_leave_balances|length - 6 }} more on Leaves &rarr;</a>
+            {% endif %}
+            {% else %}
+            <p class="text-xs text-slate-400 my-auto text-center py-6">No paid leave balances assigned for {{ today.year
+                }}.</p>
+            {% endif %}
         </div>
     </div>
     {% endif %}
 
-    <!-- Welcome & Status Banner -->
-    <div class="bg-white rounded-xl border border-slate-200 p-4 sm:p-6 shadow-card flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-5">
-        <div class="flex items-center space-x-3.5 sm:space-x-4 min-w-0">
-            {% if user.avatar_url or (user.profile and user.profile.avatar_url) %}
-            <img src="{{ user.avatar_url or user.profile.avatar_url }}" alt="{{ user.name }}" class="w-12 h-12 sm:w-14 sm:h-14 rounded-xl object-cover ring-1 ring-slate-200 shrink-0" onerror="this.classList.add('hidden'); this.nextElementSibling.classList.remove('hidden');">
-            <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-teal-700 text-white hidden flex items-center justify-center font-bold text-lg sm:text-xl shrink-0 font-heading">
-                {{ user.name[0] if user.name else 'U' }}
-            </div>
-            {% else %}
-            <div class="w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-teal-700 text-white flex items-center justify-center font-bold text-lg sm:text-xl shrink-0 font-heading">
-                {{ user.name[0] if user.name else 'U' }}
-            </div>
-            {% endif %}
-            
-            <div class="min-w-0 flex-1">
-                <div class="flex items-center space-x-2">
-                    <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] sm:text-[11px] font-semibold bg-teal-50 text-teal-800 border border-teal-200/70 capitalize">
-                        {{ user.role.replace('_', ' ') }}
-                    </span>
-                    <span class="text-xs text-slate-400">•</span>
-                    <span class="text-[11px] sm:text-xs font-medium text-slate-500 truncate">{{ user.department or 'General' }}</span>
-                </div>
-                <h2 class="text-base sm:text-xl font-bold text-slate-900 tracking-tight mt-0.5 sm:mt-1 font-heading truncate">
-                    Welcome back, {{ user.name }}
-                </h2>
-                <p class="text-[11px] sm:text-xs text-slate-500 mt-0.5 truncate">
-                    {{ user.designation or 'Staff' }}{% if (company or get_company()).name %} <span class="text-slate-300">|</span> {{ (company or get_company()).name }}{% endif %}
-                </p>
-            </div>
-        </div>
-
-        <div class="flex items-center space-x-2 shrink-0 w-full sm:w-auto pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
-            <a href="/employees/{{ user.id }}/view" class="flex-1 sm:flex-initial inline-flex items-center justify-center px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 active:scale-95 transition-all shadow-xs">
-                <i data-lucide="user" class="w-3.5 h-3.5 mr-1.5 text-slate-500"></i> My Profile
-            </a>
-            {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
-            <a href="/employees/create" class="flex-1 sm:flex-initial inline-flex items-center justify-center px-3.5 py-2 rounded-lg text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 active:scale-95 transition-all shadow-xs">
-                <i data-lucide="user-plus" class="w-3.5 h-3.5 mr-1.5"></i> Add Staff
-            </a>
-            {% else %}
-            <a href="/attendance" class="flex-1 sm:flex-initial inline-flex items-center justify-center px-3.5 py-2 rounded-lg text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 active:scale-95 transition-all shadow-xs">
-                <i data-lucide="clock" class="w-3.5 h-3.5 mr-1.5"></i> Punch Log
-            </a>
-            {% endif %}
-        </div>
-    </div>
-
-    <!-- Metric KPI Grid (Adaptive 2-column on mobile, 4-column on desktop) -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
-        <!-- Admin KPI 1: Active Workforce -->
-        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex items-center justify-between">
-            <div>
-                <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Active Employees</p>
-                <h4 class="text-2xl font-bold text-slate-900 mt-1 font-mono">{{ stats.total_employees or 0 }}</h4>
-                <div class="flex items-center text-[11px] font-medium text-emerald-700 mt-1">
-                    <i data-lucide="users" class="w-3 h-3 mr-1 text-emerald-600"></i> Total Onboarded
-                </div>
-            </div>
-            <div class="w-11 h-11 rounded-lg bg-teal-50 border border-teal-200/80 text-teal-700 flex items-center justify-center shrink-0">
-                <i data-lucide="users-round" class="w-5 h-5"></i>
-            </div>
-        </div>
-
-        <!-- Admin KPI 2: Today's Presence -->
-        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex items-center justify-between">
-            <div>
-                <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Present Today</p>
-                <div class="flex items-baseline space-x-1.5 mt-1">
-                    <h4 class="text-2xl font-bold text-slate-900 font-mono">{{ stats.present_today or 0 }}</h4>
-                    {% if stats.total_employees and stats.total_employees > 0 %}
-                    <span class="text-xs text-slate-500 font-mono">/ {{ stats.total_employees }}</span>
-                    {% endif %}
-                </div>
-                <div class="flex items-center text-[11px] font-medium text-teal-700 mt-1">
-                    <i data-lucide="check-circle-2" class="w-3 h-3 mr-1 text-teal-600"></i> Verified Punches
-                </div>
-            </div>
-            <div class="w-11 h-11 rounded-lg bg-emerald-50 border border-emerald-200/80 text-emerald-700 flex items-center justify-center shrink-0">
-                <i data-lucide="user-check" class="w-5 h-5"></i>
-            </div>
-        </div>
-
-        <!-- Admin KPI 3: Document Verification Queue -->
-        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex items-center justify-between">
-            <div>
-                <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Pending KYC Docs</p>
-                <h4 class="text-2xl font-bold {% if stats.pending_docs and stats.pending_docs > 0 %}text-amber-600{% else %}text-slate-900{% endif %} mt-1 font-mono">
-                    {{ stats.pending_docs or 0 }}
-                </h4>
-                <div class="flex items-center text-[11px] font-medium {% if stats.pending_docs and stats.pending_docs > 0 %}text-amber-700{% else %}text-slate-500{% endif %} mt-1">
-                    {% if stats.pending_docs and stats.pending_docs > 0 %}
-                    <i data-lucide="alert-circle" class="w-3 h-3 mr-1 text-amber-600"></i> Requires Review
-                    {% else %}
-                    <i data-lucide="check" class="w-3 h-3 mr-1 text-emerald-600"></i> All Caught Up
-                    {% endif %}
-                </div>
-            </div>
-            <div class="w-11 h-11 rounded-lg {% if stats.pending_docs and stats.pending_docs > 0 %}bg-amber-50 border border-amber-200/80 text-amber-700{% else %}bg-slate-50 border border-slate-200 text-slate-500{% endif %} flex items-center justify-center shrink-0">
-                <i data-lucide="file-text" class="w-5 h-5"></i>
-            </div>
-        </div>
-
-        <!-- Admin KPI 4: Payroll Status -->
-        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex items-center justify-between">
-            <div>
-                <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Payroll Drafts</p>
-                <h4 class="text-2xl font-bold text-slate-900 mt-1 font-mono">{{ stats.draft_payslips or 0 }}</h4>
-                <div class="flex items-center text-[11px] font-medium text-slate-600 mt-1">
-                    <i data-lucide="wallet-cards" class="w-3 h-3 mr-1 text-teal-600"></i> Open Cycles
-                </div>
-            </div>
-            <div class="w-11 h-11 rounded-lg bg-teal-50 border border-teal-200/80 text-teal-700 flex items-center justify-center shrink-0">
-                <i data-lucide="receipt" class="w-5 h-5"></i>
-            </div>
-        </div>
-
-        {% else %}
-        {% if user.role == 'manager' %}
-        <!-- Manager Team Overview Cards -->
-        <a href="/employees" class="col-span-2 lg:col-span-4 bg-teal-50/70 border border-teal-200/80 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-teal-50 transition-colors">
-            <div class="flex items-center space-x-3">
-                <div class="w-10 h-10 rounded-lg bg-teal-700 text-white flex items-center justify-center shrink-0">
-                    <i data-lucide="users-round" class="w-5 h-5"></i>
-                </div>
-                <div>
-                    <p class="text-xs font-bold text-slate-900">My Team Overview</p>
-                    <p class="text-[11px] text-slate-600">
-                        {% if (stats.team_count or 0) == 0 %}
-                        No team members assigned yet. Once staff are assigned to you, they will appear here.
-                        {% else %}
-                        {{ stats.team_count }} direct report{{ '' if stats.team_count == 1 else 's' }} • {{ stats.pending_approvals or 0 }} pending leave/WFH approval{{ '' if (stats.pending_approvals or 0) == 1 else 's' }}
-                        {% endif %}
-                    </p>
-                </div>
-            </div>
-            <div class="flex items-center space-x-2 text-xs font-bold text-teal-800 shrink-0">
-                <span>View My Team</span>
-                <i data-lucide="arrow-right" class="w-4 h-4"></i>
-            </div>
-        </a>
-        {% endif %}
-
-        <!-- Employee KPI 1: Today's Shift -->
-        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex items-center justify-between">
-            <div>
-                <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Today's Shift</p>
-                <div class="flex items-center space-x-1.5 mt-1.5">
-                    {% if request.state.is_checked_in %}
-                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
-                    <h4 class="text-base font-bold text-emerald-700 font-heading">Checked In</h4>
-                    {% else %}
-                    <span class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
-                    <h4 class="text-base font-bold text-slate-700 font-heading">Checked Out</h4>
-                    {% endif %}
-                </div>
-                <p class="text-[11px] text-slate-500 mt-1 font-mono">
-                    {% if request.state.accumulated_seconds > 0 %}
-                    Logged: {{ request.state.accumulated_time_str }}
-                    {% else %}
-                    No active punch
-                    {% endif %}
-                </p>
-                <div class="flex items-center text-[10px] font-medium text-amber-700 mt-1">
-                    <i data-lucide="coffee" class="w-3 h-3 mr-1 text-amber-600"></i>
-                    <span>Lunch: {{ (company or get_company()).lunch_start_time or '13:00' }}–{{ (company or get_company()).lunch_end_time or '14:00' }} ({{ (company or get_company()).lunch_break_hours or 1.0 }}h)</span>
-                </div>
-            </div>
-            <div class="w-11 h-11 rounded-lg {% if request.state.is_checked_in %}bg-emerald-50 border border-emerald-200/80 text-emerald-700{% else %}bg-slate-50 border border-slate-200 text-slate-500{% endif %} flex items-center justify-center shrink-0">
-                <i data-lucide="clock" class="w-5 h-5"></i>
-            </div>
-        </div>
-
-        <!-- Employee KPI 2: Monthly Attendance -->
-        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex items-center justify-between">
-            <div>
-                <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Days Present (This Month)</p>
-                <h4 class="text-2xl font-bold text-slate-900 mt-1 font-mono">{{ stats.my_present_days or 0 }} <span class="text-xs text-slate-500 font-normal">days</span></h4>
-                <div class="flex items-center text-[11px] font-medium text-emerald-700 mt-1">
-                    <i data-lucide="calendar-check-2" class="w-3 h-3 mr-1"></i> Recorded Sessions
-                </div>
-            </div>
-            <div class="w-11 h-11 rounded-lg bg-teal-50 border border-teal-200/80 text-teal-700 flex items-center justify-center shrink-0">
-                <i data-lucide="calendar" class="w-5 h-5"></i>
-            </div>
-        </div>
-
-        <!-- Employee KPI 3: My Documents -->
-        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex items-center justify-between">
-            <div>
-                <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">KYC & Documents</p>
-                <h4 class="text-2xl font-bold text-slate-900 mt-1 font-mono">
-                    {% if stats.my_pending_docs and stats.my_pending_docs > 0 %}{{ stats.my_pending_docs }} Pending{% else %}Verified{% endif %}
-                </h4>
-                <div class="flex items-center text-[11px] font-medium {% if stats.my_pending_docs and stats.my_pending_docs > 0 %}text-amber-700{% else %}text-emerald-700{% endif %} mt-1">
-                    <i data-lucide="shield-check" class="w-3 h-3 mr-1"></i> Compliance Status
-                </div>
-            </div>
-            <div class="w-11 h-11 rounded-lg bg-teal-50 border border-teal-200/80 text-teal-700 flex items-center justify-center shrink-0">
-                <i data-lucide="file-check-2" class="w-5 h-5"></i>
-            </div>
-        </div>
-
-        <!-- Employee KPI 4: Latest Payslip -->
-        <div class="bg-white rounded-xl p-5 border border-slate-200 shadow-card flex items-center justify-between">
-            <div>
-                <p class="text-xs font-semibold text-slate-500 uppercase tracking-wider">Latest Payslip</p>
-                {% if stats.latest_payslip %}
-                <h4 class="text-lg font-bold text-slate-900 mt-1 font-mono">
-                    {{ (company or get_company()).currency_symbol }} {{ "%.2f"|format(stats.latest_payslip.net_salary) }}
-                </h4>
-                <div class="flex items-center text-[11px] font-medium text-slate-600 mt-1">
-                    <i data-lucide="receipt" class="w-3 h-3 mr-1 text-teal-600"></i> Cycle: {{ stats.latest_payslip.month }}/{{ stats.latest_payslip.year }}
+    <!-- 4. Live Action & Records Panels -->
+    {% if is_oversight or is_manager %}
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- Left: Action Required Queue -->
+        <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden flex flex-col">
+            <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                <h3 class="text-sm font-bold text-slate-900 font-heading">{% if is_manager %}Pending Team Approvals{%
+                    else %}Action Required{% endif %}</h3>
+                {% if is_oversight %}
+                <div class="flex items-center space-x-2 text-xs font-semibold shrink-0">
+                    <a href="/leaves?scope=team&tab=approvals" class="text-teal-700 hover:underline">Leaves &rarr;</a>
+                    <span class="text-slate-300">·</span>
+                    <a href="/documents/compliance" class="text-teal-700 hover:underline">KYC &rarr;</a>
                 </div>
                 {% else %}
-                <h4 class="text-sm font-semibold text-slate-500 mt-1">Pending Generation</h4>
-                <div class="flex items-center text-[11px] font-medium text-slate-400 mt-1">
-                    <i data-lucide="clock" class="w-3 h-3 mr-1"></i> End of Month
-                </div>
+                <a href="/leaves?scope=team&tab=approvals"
+                    class="text-xs font-semibold text-teal-700 hover:underline shrink-0">View all &rarr;</a>
                 {% endif %}
             </div>
-            <div class="w-11 h-11 rounded-lg bg-teal-50 border border-teal-200/80 text-teal-700 flex items-center justify-center shrink-0">
-                <i data-lucide="wallet" class="w-5 h-5"></i>
+            {% if action_items %}
+            <div class="divide-y divide-slate-100">
+                {% for item in action_items %}
+                <div class="px-5 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center space-x-2">
+                            <span
+                                class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold border shrink-0 {{ item.badge_cls }}">{{
+                                item.kind }}</span>
+                            <span class="text-xs font-bold text-slate-900 truncate">{{ item.employee_name }}</span>
+                        </div>
+                        <p class="text-[11px] text-slate-500 mt-0.5 truncate">{{ item.summary }}</p>
+                    </div>
+                    <a href="{{ item.url }}"
+                        class="px-2.5 py-1 rounded-lg text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 shrink-0 transition-colors">Review</a>
+                </div>
+                {% endfor %}
             </div>
+            {% else %}
+            <p class="px-5 py-8 text-xs text-slate-400 text-center">All caught up — no pending items.</p>
+            {% endif %}
+        </div>
+
+        <!-- Right: Today's Attendance Pulse (Admin/HR) OR Who's Off / WFH Today (Manager) -->
+        {% if is_oversight %}
+        <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden flex flex-col">
+            <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                <h3 class="text-sm font-bold text-slate-900 font-heading">Today's Attendance Pulse</h3>
+                <div class="flex items-center space-x-2">
+                    {% if stats.get('missed_punches', 0) > 0 %}
+                    <a href="/attendance?status=missed"
+                        class="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors tabular-nums">
+                        {{ stats.get('missed_punches', 0) }} Missed
+                    </a>
+                    {% endif %}
+                    <a href="/attendance" class="text-xs font-semibold text-teal-700 hover:underline">Log &rarr;</a>
+                </div>
+            </div>
+            {% if recent_attendances %}
+            <div class="divide-y divide-slate-100">
+                {% for att in recent_attendances %}
+                <div class="px-5 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors">
+                    <div class="min-w-0 flex-1">
+                        <p class="text-xs font-bold text-slate-900 truncate">{{ att.employee.name if att.employee else
+                            'Employee' }}</p>
+                        <p class="text-[11px] text-slate-500 font-mono truncate">
+                            In {{ att.check_in.strftime('%I:%M %p') if att.check_in else '—' }}
+                            {% if att.check_out %} · Out {{ att.check_out.strftime('%I:%M %p') }}{% endif %}
+                        </p>
+                    </div>
+                    <div class="flex items-center space-x-1.5 shrink-0">
+                        {% if (att.work_mode or '')|lower == 'wfh' %}
+                        <span
+                            class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">WFH</span>
+                        {% elif (att.work_mode or '')|lower == 'remote' %}
+                        <span
+                            class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">Remote</span>
+                        {% endif %}
+                        {% if att.is_overridden %}
+                        <span
+                            class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">Adjusted</span>
+                        {% elif att.check_out %}
+                        <span
+                            class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">Out</span>
+                        {% else %}
+                        <span
+                            class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">In
+                            Shift</span>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="px-5 py-8 text-xs text-slate-400 text-center">No punches recorded yet today.</p>
+            {% endif %}
+        </div>
+        {% else %}
+        <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden flex flex-col">
+            <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2">
+                <h3 class="text-sm font-bold text-slate-900 font-heading">Who's Off / WFH Today</h3>
+                <div class="flex items-center space-x-2">
+                    {% if stats.get('missed_punches', 0) > 0 %}
+                    <a href="/attendance?scope=team&status=missed"
+                        class="inline-flex items-center px-2 py-0.5 rounded-full text-[10.5px] font-bold bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100 transition-colors tabular-nums">
+                        {{ stats.get('missed_punches', 0) }} Missed
+                    </a>
+                    {% endif %}
+                    <a href="/leaves?scope=team&tab=today_status"
+                        class="text-xs font-semibold text-teal-700 hover:underline">Team &rarr;</a>
+                </div>
+            </div>
+            {% if whos_off_today %}
+            <div class="divide-y divide-slate-100">
+                {% for person in whos_off_today %}
+                <div class="px-5 py-2.5 flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                        <p class="text-xs font-bold text-slate-900 truncate">{{ person.name }}</p>
+                        <p class="text-[11px] text-slate-500 truncate">{{ person.detail }}</p>
+                    </div>
+                    <span
+                        class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border shrink-0 {{ person.badge_cls }}">{{
+                        person.kind }}</span>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="px-5 py-8 text-xs text-slate-400 text-center">Everyone on your team is scheduled in office today.
+            </p>
+            {% endif %}
         </div>
         {% endif %}
     </div>
 
-    <!-- Main Operational Workspace Grid -->
-    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-
-        <!-- Left 2 Cols: Operations & Quick Portals -->
-        <div class="lg:col-span-2 space-y-6">
-
-            <!-- Operations Grid -->
-            <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
-                <div class="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
-                    <div>
-                        <h3 class="text-sm font-bold text-slate-900 font-heading">Core Portals & Operations</h3>
-                        <p class="text-xs text-slate-500">Quick shortcuts to your frequent HR tools</p>
-                    </div>
-                    <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700 border border-slate-200">
-                        Worksuite
-                    </span>
-                </div>
-
-                <div class="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                    
-                    <!-- Tile 1: Attendance Log -->
-                    <a href="/attendance" class="p-4 rounded-lg border border-slate-200 hover:border-teal-500 hover:bg-teal-50/30 transition-all duration-150 group flex items-start space-x-3.5">
-                        <div class="w-9 h-9 rounded-lg bg-teal-50 text-teal-700 border border-teal-200/60 flex items-center justify-center shrink-0 group-hover:bg-teal-700 group-hover:text-white transition-colors">
-                            <i data-lucide="calendar-clock" class="w-4 h-4"></i>
-                        </div>
-                        <div class="flex-1 min-w-0">
-                            <div class="flex items-center justify-between">
-                                <h4 class="text-xs font-bold text-slate-900 group-hover:text-teal-800 transition-colors font-heading">Attendance Log</h4>
-                                <i data-lucide="arrow-up-right" class="w-3.5 h-3.5 text-slate-400 group-hover:text-teal-700 transition-colors"></i>
-                            </div>
-                            <p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">View daily check-in sessions, punches, and accumulated work hours</p>
-                        </div>
-                    </a>
-
-                    <!-- Tile 2: Payroll & Payslips -->
-                    <a href="/payroll" class="p-4 rounded-lg border border-slate-200 hover:border-teal-500 hover:bg-teal-50/30 transition-all duration-150 group flex items-start space-x-3.5">
-                        <div class="w-9 h-9 rounded-lg bg-teal-50 text-teal-700 border border-teal-200/60 flex items-center justify-center shrink-0 group-hover:bg-teal-700 group-hover:text-white transition-colors">
-                            <i data-lucide="receipt" class="w-4 h-4"></i>
-                        </div>
-                        <div class="flex-1 min-w-0">
-                            <div class="flex items-center justify-between">
-                                <h4 class="text-xs font-bold text-slate-900 group-hover:text-teal-800 transition-colors font-heading">Payroll & Payslips</h4>
-                                <i data-lucide="arrow-up-right" class="w-3.5 h-3.5 text-slate-400 group-hover:text-teal-700 transition-colors"></i>
-                            </div>
-                            <p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">Access monthly compensation statements, tax deductions, and download slips</p>
-                        </div>
-                    </a>
-
-                    <!-- Tile 3: My Documents & KYC -->
-                    <a href="/my-documents" class="p-4 rounded-lg border border-slate-200 hover:border-teal-500 hover:bg-teal-50/30 transition-all duration-150 group flex items-start space-x-3.5">
-                        <div class="w-9 h-9 rounded-lg bg-teal-50 text-teal-700 border border-teal-200/60 flex items-center justify-center shrink-0 group-hover:bg-teal-700 group-hover:text-white transition-colors">
-                            <i data-lucide="files" class="w-4 h-4"></i>
-                        </div>
-                        <div class="flex-1 min-w-0">
-                            <div class="flex items-center justify-between">
-                                <h4 class="text-xs font-bold text-slate-900 group-hover:text-teal-800 transition-colors font-heading">My Documents & KYC</h4>
-                                <i data-lucide="arrow-up-right" class="w-3.5 h-3.5 text-slate-400 group-hover:text-teal-700 transition-colors"></i>
-                            </div>
-                            <p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">Upload mandatory identity documents, contracts, and educational proof</p>
-                        </div>
-                    </a>
-
-                    <!-- Tile 4: My Profile Dossier -->
-                    <a href="/employees/{{ user.id }}/view" class="p-4 rounded-lg border border-slate-200 hover:border-teal-500 hover:bg-teal-50/30 transition-all duration-150 group flex items-start space-x-3.5">
-                        <div class="w-9 h-9 rounded-lg bg-teal-50 text-teal-700 border border-teal-200/60 flex items-center justify-center shrink-0 group-hover:bg-teal-700 group-hover:text-white transition-colors">
-                            <i data-lucide="user-check" class="w-4 h-4"></i>
-                        </div>
-                        <div class="flex-1 min-w-0">
-                            <div class="flex items-center justify-between">
-                                <h4 class="text-xs font-bold text-slate-900 group-hover:text-teal-800 transition-colors font-heading">Employee Profile</h4>
-                                <i data-lucide="arrow-up-right" class="w-3.5 h-3.5 text-slate-400 group-hover:text-teal-700 transition-colors"></i>
-                            </div>
-                            <p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">Review personal dossier, emergency contacts, bank details, and salary slab</p>
-                        </div>
-                    </a>
-
-                    {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
-                    <!-- Admin Tile 1: Employee Directory -->
-                    <a href="/employees" class="p-4 rounded-lg border border-slate-200 hover:border-teal-500 hover:bg-teal-50/30 transition-all duration-150 group flex items-start space-x-3.5">
-                        <div class="w-9 h-9 rounded-lg bg-teal-50 text-teal-700 border border-teal-200/60 flex items-center justify-center shrink-0 group-hover:bg-teal-700 group-hover:text-white transition-colors">
-                            <i data-lucide="users-round" class="w-4 h-4"></i>
-                        </div>
-                        <div class="flex-1 min-w-0">
-                            <div class="flex items-center justify-between">
-                                <h4 class="text-xs font-bold text-slate-900 group-hover:text-teal-800 transition-colors font-heading">Employee Directory</h4>
-                                <i data-lucide="arrow-up-right" class="w-3.5 h-3.5 text-slate-400 group-hover:text-teal-700 transition-colors"></i>
-                            </div>
-                            <p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">Search staff, filter by department, manage status, and bulk import</p>
-                        </div>
-                    </a>
-
-                    <!-- Admin Tile 2: KYC Compliance Matrix -->
-                    <a href="/documents/compliance" class="p-4 rounded-lg border border-slate-200 hover:border-teal-500 hover:bg-teal-50/30 transition-all duration-150 group flex items-start space-x-3.5">
-                        <div class="w-9 h-9 rounded-lg bg-teal-50 text-teal-700 border border-teal-200/60 flex items-center justify-center shrink-0 group-hover:bg-teal-700 group-hover:text-white transition-colors">
-                            <i data-lucide="file-check-2" class="w-4 h-4"></i>
-                        </div>
-                        <div class="flex-1 min-w-0">
-                            <div class="flex items-center justify-between">
-                                <h4 class="text-xs font-bold text-slate-900 group-hover:text-teal-800 transition-colors font-heading">Compliance Matrix</h4>
-                                <i data-lucide="arrow-up-right" class="w-3.5 h-3.5 text-slate-400 group-hover:text-teal-700 transition-colors"></i>
-                            </div>
-                            <p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">Audit mandatory documents across all departments and verify files</p>
-                        </div>
-                    </a>
-                    {% endif %}
-
-                </div>
+    {% else %}
+    <!-- Employee Recent Records Row -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+            <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                <h3 class="text-sm font-bold text-slate-900 font-heading">My Last 5 Attendance Days</h3>
+                <a href="/attendance?scope=my" class="text-xs font-semibold text-teal-700 hover:underline">Full log
+                    &rarr;</a>
             </div>
-
-            <!-- If Admin: Today's Live Attendance Feed -->
-            {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
-            <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
-                <div class="px-5 py-3.5 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between">
-                    <div>
-                        <h3 class="text-sm font-bold text-slate-900 font-heading">Today's Attendance Pulse</h3>
-                        <p class="text-xs text-slate-500">Live employee check-in activity for {{ today.strftime('%d %b %Y') if today else 'Today' }}</p>
+            {% if my_recent_attendance %}
+            <div class="divide-y divide-slate-100">
+                {% for row in my_recent_attendance %}
+                <div class="px-5 py-2.5 flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                        <p class="text-xs font-bold text-slate-900">{{ row.date_label }}</p>
+                        <p class="text-[11px] font-mono text-slate-500">{{ row.in_time }} – {{ row.out_time }} · {{
+                            row.hours_label }}</p>
                     </div>
-                    <a href="/attendance" class="text-xs font-semibold text-teal-700 hover:text-teal-900 flex items-center">
-                        View Full Ledger <i data-lucide="chevron-right" class="w-3.5 h-3.5 ml-0.5"></i>
-                    </a>
+                    <span
+                        class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border shrink-0 {{ row.badge_cls }}">{{
+                        row.status }}</span>
                 </div>
-
-                <div class="divide-y divide-slate-100">
-                    {% if recent_attendances and recent_attendances|length > 0 %}
-                        {% for att in recent_attendances %}
-                        <div class="p-4 flex items-center justify-between hover:bg-slate-50/80 transition-colors">
-                            <div class="flex items-center space-x-3 min-w-0">
-                                <div class="w-8 h-8 rounded-lg bg-teal-700 text-white flex items-center justify-center font-bold text-xs shrink-0 relative overflow-hidden font-heading ring-1 ring-slate-200/50 shadow-2xs">
-                                    <span>{{ att.employee.name[0]|upper if att.employee and att.employee.name else 'U' }}</span>
-                                    {% if att.employee.avatar_url or (att.employee.profile and att.employee.profile.avatar_url) %}
-                                    <img src="{{ att.employee.avatar_url or att.employee.profile.avatar_url }}" alt="{{ att.employee.name }}" class="absolute inset-0 w-full h-full object-cover" onerror="this.remove()">
-                                    {% endif %}
-                                </div>
-                                <div class="min-w-0">
-                                    <a href="/employees/{{ att.employee_id }}/view" class="text-xs font-bold text-slate-900 hover:text-teal-700 truncate block">
-                                        {{ att.employee.name }}
-                                    </a>
-                                    <p class="text-[11px] text-slate-500 truncate">{{ att.employee.department or 'Staff' }} • {{ att.employee.designation or 'Member' }}</p>
-                                </div>
-                            </div>
-
-                            <div class="text-right shrink-0">
-                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold {% if att.status == 'present' %}bg-emerald-50 text-emerald-800 border border-emerald-200/60{% elif att.status == 'half_day' %}bg-amber-50 text-amber-800 border border-amber-200/60{% else %}bg-slate-100 text-slate-600 border border-slate-200{% endif %} capitalize">
-                                    {{ att.status }}
-                                </span>
-                                <p class="text-[10px] font-mono text-slate-500 mt-0.5">
-                                    {% if att.first_check_in %}In: {{ att.first_check_in.strftime('%I:%M %p') }}{% else %}—{% endif %}
-                                </p>
-                            </div>
-                        </div>
-                        {% endfor %}
-                    {% else %}
-                    <div class="p-8 text-center">
-                        <i data-lucide="clock" class="w-8 h-8 text-slate-300 mx-auto mb-2"></i>
-                        <p class="text-xs font-semibold text-slate-700">No punches recorded yet today</p>
-                        <p class="text-[11px] text-slate-500 mt-0.5">Attendance records will populate automatically as employees check in.</p>
-                    </div>
-                    {% endif %}
-                </div>
+                {% endfor %}
             </div>
+            {% else %}
+            <p class="px-5 py-8 text-xs text-slate-400 text-center">No recent attendance records yet.</p>
             {% endif %}
-
         </div>
 
-        <!-- Right 1 Col: Account Dossier & System Info -->
-        <div class="space-y-6">
-            
-            <!-- Employee Quick Identity Card -->
-            <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-card space-y-4">
-                <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-                    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Employee Summary</h3>
-                    <span class="inline-flex items-center text-[11px] font-semibold text-emerald-700">
-                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5"></span> Active
-                    </span>
+        <div class="bg-white rounded-xl border border-slate-200 shadow-card overflow-hidden">
+            <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                <h3 class="text-sm font-bold text-slate-900 font-heading">My Recent Leave &amp; WFH Requests</h3>
+                <a href="/leaves?scope=my" class="text-xs font-semibold text-teal-700 hover:underline">View all
+                    &rarr;</a>
+            </div>
+            {% if my_recent_requests %}
+            <div class="divide-y divide-slate-100">
+                {% for req in my_recent_requests %}
+                <div class="px-5 py-2.5 flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                        <p class="text-xs font-bold text-slate-900 truncate">{{ req.title }}</p>
+                        <p class="text-[11px] font-mono text-slate-500">{{ req.period }}</p>
+                    </div>
+                    <span
+                        class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold border shrink-0 {{ req.badge_cls }}">{{
+                        req.status }}</span>
                 </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="px-5 py-8 text-xs text-slate-400 text-center">No leave or WFH requests yet.</p>
+            {% endif %}
+        </div>
+    </div>
+    {% endif %}
 
-                <div class="space-y-2.5 text-xs">
-                    <div class="flex justify-between py-1 border-b border-slate-50">
-                        <span class="text-slate-500">Employee ID</span>
-                        <span class="font-mono font-bold text-slate-900">{{ format_emp_code(user.id, company) }}</span>
-                    </div>
-                    <div class="flex justify-between py-1 border-b border-slate-50">
-                        <span class="text-slate-500">Email</span>
-                        <span class="font-medium text-slate-900 truncate max-w-[180px]">{{ user.email }}</span>
-                    </div>
-                    <div class="flex justify-between py-1 border-b border-slate-50">
-                        <span class="text-slate-500">Department</span>
-                        <span class="font-medium text-slate-900">{{ user.department or 'General' }}</span>
-                    </div>
-                    <div class="flex justify-between py-1 border-b border-slate-50">
-                        <span class="text-slate-500">Designation</span>
-                        <span class="font-medium text-slate-900">{{ user.designation or 'Staff' }}</span>
-                    </div>
-                    <div class="flex justify-between py-1">
-                        <span class="text-slate-500">Joined Date</span>
-                        <span class="font-mono font-medium text-slate-900">{{ user.joining_date }}</span>
-                    </div>
-                </div>
-
-                <div class="pt-2">
-                    <a href="/employees/{{ user.id }}/view" class="w-full inline-flex items-center justify-center px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 transition-colors">
-                        <i data-lucide="eye" class="w-3.5 h-3.5 mr-1.5 text-slate-500"></i> View Complete Dossier
-                    </a>
+    <!-- 5. Slim Personal Snapshot Row (HR / HR Admin / Manager) -->
+    {% if user.role in ['hr', 'hr_admin', 'manager'] %}
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-4 bg-white rounded-xl border border-slate-200 shadow-card p-4 flex items-center gap-4">
+            <div class="relative w-[104px] h-[104px] shrink-0">
+                <canvas id="myMiniMonthDonutChart"></canvas>
+                <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                    <span class="text-base font-bold font-mono tabular-nums text-slate-900">{{
+                        my_month_summary.get('days_worked', 0) }}</span>
+                    <span class="text-[9px] font-bold uppercase text-slate-400">MTD</span>
                 </div>
             </div>
-
-            <!-- Security & Quick Settings Card -->
-            <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-card space-y-3">
-                <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-                    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">Account Security</h3>
-                    <i data-lucide="shield-check" class="w-4 h-4 text-teal-700"></i>
-                </div>
-                <p class="text-xs text-slate-500 leading-relaxed">
-                    Keep your account secure by rotating your password regularly and ensuring multi-factor compliance.
-                </p>
-                <a href="/change-password" class="w-full inline-flex items-center justify-center px-3 py-2 rounded-lg text-xs font-semibold text-slate-700 bg-white hover:bg-slate-50 border border-slate-300 transition-colors shadow-xs">
-                    <i data-lucide="key-round" class="w-3.5 h-3.5 mr-1.5 text-slate-500"></i> Change Password
+            <div class="min-w-0 flex-1 space-y-1">
+                <p class="text-xs font-bold text-slate-900 font-heading">My Month ({{ today.strftime('%b') }})</p>
+                <p class="text-[11px] text-slate-500 font-mono tabular-nums">Worked: <strong class="text-slate-800">{{
+                        my_month_summary.get('attended_days', 0) }}</strong> · Leave: <strong class="text-slate-800">{{
+                        my_month_summary.get('paid_leave_days', 0) }}</strong></p>
+                <p class="text-[11px] text-slate-500 font-mono tabular-nums">WO/Hol: <strong class="text-slate-800">{{
+                        (my_month_summary.get('week_off_days_paid', 0) + my_month_summary.get('holiday_days_paid',
+                        0))|round(1) }}</strong></p>
+                {% set lp = stats.get('latest_payslip') %}
+                <a href="{% if lp %}/payroll/{{ lp.id }}/view{% else %}/payroll?scope=my{% endif %}"
+                    class="inline-flex items-center text-[11px] font-semibold text-teal-700 hover:underline pt-0.5">
+                    {% if lp %}Latest payslip: {{ currency }} {{ "{:,.0f}".format(lp.net_salary or 0) }} &rarr;{% else
+                    %}My payslips &rarr;{% endif %}
                 </a>
             </div>
-
-            {% if user.role in ['super_admin', 'admin'] %}
-            <!-- Admin Quick Maintenance Tools -->
-            <div class="bg-white rounded-xl border border-slate-200 p-5 shadow-card space-y-3">
-                <div class="flex items-center justify-between pb-2 border-b border-slate-100">
-                    <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500">System Admin</h3>
-                    <i data-lucide="settings" class="w-4 h-4 text-teal-700"></i>
-                </div>
-                <div class="space-y-2">
-                    <a href="/departments" class="flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50 border border-slate-200 transition-colors">
-                        <span>Departments & Roles</span>
-                        <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-slate-400"></i>
-                    </a>
-                    <a href="/company/profile" class="flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50 border border-slate-200 transition-colors">
-                        <span>Company Settings</span>
-                        <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-slate-400"></i>
-                    </a>
-                    <a href="/audit" class="flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-50 border border-slate-200 transition-colors">
-                        <span>Security Audit Logs</span>
-                        <i data-lucide="chevron-right" class="w-3.5 h-3.5 text-slate-400"></i>
-                    </a>
-                </div>
-            </div>
-            {% endif %}
-
         </div>
 
+        <div class="lg:col-span-8 bg-white rounded-xl border border-slate-200 shadow-card p-4">
+            <div class="flex items-center justify-between mb-2.5">
+                <h3 class="text-xs font-bold uppercase tracking-wider text-slate-600">My Leave Balances ({{ today.year
+                    }})</h3>
+                <a href="/leaves?scope=my" class="text-[11px] font-semibold text-teal-700 hover:underline">My leaves
+                    &rarr;</a>
+            </div>
+            {% if my_leave_balances %}
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-2.5">
+                {% for bal in my_leave_balances[:6] %}
+                <div>
+                    <div class="flex items-center justify-between text-[11px] mb-1">
+                        <span class="font-semibold text-slate-700 truncate">{{ bal.code or bal.name }}</span>
+                        <span class="font-mono tabular-nums text-slate-500">
+                            <strong class="text-slate-900">{{ bal.remaining|int if bal.remaining.is_integer() else
+                                bal.remaining }}</strong>/{{ bal.allocated|int if bal.allocated.is_integer() else
+                            bal.allocated }}
+                            {% if bal.pending > 0 %}
+                            <span class="text-amber-600 font-sans font-semibold ml-0.5">({{ bal.pending|int if
+                                bal.pending.is_integer() else bal.pending }}p)</span>
+                            {% endif %}
+                        </span>
+                    </div>
+                    <div class="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div class="h-full rounded-full"
+                            style="width: {{ bal.pct_remaining }}%; background-color: {{ bal.color }};"></div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% else %}
+            <p class="text-xs text-slate-400">No paid leave balances assigned for {{ today.year }}.</p>
+            {% endif %}
+        </div>
     </div>
+    {% endif %}
+
+    <!-- 6. Clean Public Holidays Strip (All Roles — flat dividers, zero nested pill boxes) -->
+    {% if upcoming_holidays %}
+    <div class="bg-white rounded-xl border border-slate-200 shadow-card px-5 py-3.5">
+        <div class="flex flex-col lg:flex-row lg:items-center gap-3 lg:gap-6">
+            <div class="flex items-center space-x-2 shrink-0">
+                <span
+                    class="w-7 h-7 rounded-lg bg-red-600 text-white shadow-sm flex items-center justify-center shrink-0">
+                    <i data-lucide="calendar-days" class="w-3.5 h-3.5"></i>
+                </span>
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-700">Upcoming Holidays</span>
+            </div>
+            <div
+                class="flex flex-col sm:flex-row sm:flex-wrap lg:flex-nowrap items-start sm:items-center gap-3 sm:gap-0 sm:divide-x sm:divide-slate-200 flex-1 min-w-0">
+                {% for h in upcoming_holidays %}
+                <div class="flex items-center space-x-2.5 sm:px-4 first:sm:pl-0 last:sm:pr-0 min-w-0">
+                    <div class="min-w-0">
+                        <p class="text-xs font-bold text-slate-900 truncate">{{ h.name }}</p>
+                        <p class="text-[11px] text-slate-500 font-mono whitespace-nowrap">
+                            {{ h.date_label }}
+                            <span class="text-teal-700 font-sans font-semibold ml-1">· {{ h.when_label }}</span>
+                        </p>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+    {% endif %}
 
 </div>
+
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        if (typeof Chart === 'undefined') return;
+        Chart.defaults.font.family = '"Nunito", -apple-system, BlinkMacSystemFont, sans-serif';
+        Chart.defaults.color = '#64748b';
+
+        const chartData = {{ chart_data | tojson
+    }};
+    const myMonth = {{ my_month_summary | tojson }};
+
+    // 1. Oversight / Manager Today Donut
+    const donutEl = document.getElementById('attendanceDonutChart');
+    if (donutEl && chartData && chartData.today_breakdown) {
+        const tb = chartData.today_breakdown;
+        new Chart(donutEl, {
+            type: 'doughnut',
+            data: {
+                labels: ['Office', 'WFH', 'Remote', 'On Leave', 'Not In'],
+                datasets: [{
+                    data: [tb.office || 0, tb.wfh || 0, tb.remote || 0, tb.on_leave || 0, tb.not_checked_in || 0],
+                    backgroundColor: ['#008080', '#14b8a6', '#8b5cf6', '#f59e0b', '#e2e8f0'],
+                    borderWidth: 0,
+                    hoverOffset: 4,
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                cutout: '72%',
+                plugins: {
+                    legend: { display: false }
+                }
+            }
+        });
+    }
+
+    // 2. Oversight / Manager 7-Day Trend Bar Chart
+    const trendEl = document.getElementById('attendanceTrendChart');
+    if (trendEl && chartData && Array.isArray(chartData.last_7_days)) {
+        const days = chartData.last_7_days;
+        const totalStaffCount = (chartData.today_breakdown && chartData.today_breakdown.total) || 0;
+        new Chart(trendEl, {
+            type: 'bar',
+            data: {
+                labels: days.map(d => d.label),
+                datasets: [
+                    { label: 'Office', data: days.map(d => d.office || 0), backgroundColor: '#008080', borderRadius: 4, maxBarThickness: 28 },
+                    { label: 'WFH', data: days.map(d => d.wfh || 0), backgroundColor: '#14b8a6', borderRadius: 4, maxBarThickness: 28 },
+                    { label: 'Remote', data: days.map(d => d.remote || 0), backgroundColor: '#8b5cf6', borderRadius: 4, maxBarThickness: 28 },
+                    { label: 'On Leave', data: days.map(d => d.leave || 0), backgroundColor: '#f59e0b', borderRadius: 4, maxBarThickness: 28 },
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                scales: {
+                    x: { stacked: true, grid: { display: false } },
+                    y: { stacked: true, beginAtZero: true, ticks: { precision: 0 }, grid: { color: '#f1f5f9' } }
+                },
+                plugins: {
+                    legend: {
+                        position: 'bottom',
+                        labels: { padding: 16, boxWidth: 10, boxHeight: 8, usePointStyle: true, font: { size: 11, weight: '600' } }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            footer: function (items) {
+                                const accounted = items.reduce((s, it) => s + (it.parsed.y || 0), 0);
+                                return totalStaffCount > 0 ? `Accounted: ${accounted} / ${totalStaffCount} staff` : `Accounted: ${accounted}`;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    // 3. Employee Full Month Breakdown Donut
+    const myEl = document.getElementById('myMonthDonutChart');
+    if (myEl && myMonth) {
+        new Chart(myEl, {
+            type: 'doughnut',
+            data: {
+                labels: ['Attended', 'Paid Leave', 'Week-Off / Hol', 'Unpaid (LWP)'],
+                datasets: [{
+                    data: [
+                        myMonth.attended_days || 0,
+                        myMonth.paid_leave_days || 0,
+                        (myMonth.week_off_days_paid || 0) + (myMonth.holiday_days_paid || 0),
+                        myMonth.unpaid_leave_days || 0,
+                    ],
+                    backgroundColor: ['#008080', '#10b981', '#94a3b8', '#f43f5e'],
+                    borderWidth: 0,
+                    hoverOffset: 4,
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                cutout: '72%',
+                plugins: {
+                    legend: { display: false }
+                }
+            }
+        });
+    }
+
+    // 4. HR / Manager Slim Mini Month Donut
+    const miniEl = document.getElementById('myMiniMonthDonutChart');
+    if (miniEl && myMonth) {
+        new Chart(miniEl, {
+            type: 'doughnut',
+            data: {
+                labels: ['Attended', 'Paid Leave', 'WO / Hol', 'LWP'],
+                datasets: [{
+                    data: [
+                        myMonth.attended_days || 0,
+                        myMonth.paid_leave_days || 0,
+                        (myMonth.week_off_days_paid || 0) + (myMonth.holiday_days_paid || 0),
+                        myMonth.unpaid_leave_days || 0,
+                    ],
+                    backgroundColor: ['#008080', '#10b981', '#94a3b8', '#f43f5e'],
+                    borderWidth: 0,
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: true,
+                cutout: '74%',
+                plugins: { legend: { display: false } }
+            }
+        });
+    }
+});
+</script>
 {% endblock %}

@@ -152,10 +152,7 @@
             z-index: 50;
         }
 
-        /* Strictly hide sidebar floating tooltips on mobile, drawer, and expanded views */
-        .sidebar-tooltip {
-            display: none !important;
-        }
+        /* Tooltips managed by styles.css (shown only in desktop collapsed rail hover) */
     </style>
 
     <!-- Tailwind CSS CDN -->
@@ -218,7 +215,7 @@
 
     <!-- Lucide Icons -->
     <script src="https://unpkg.com/lucide@latest"></script>
-    <link rel="stylesheet" href="/static/css/styles.css?v=20261015">
+    <link rel="stylesheet" href="/static/css/styles.css?v=20261230e">
     {% block extra_head %}{% endblock %}
 </head>
 
@@ -294,7 +291,8 @@
                             class="nav-item flex items-center px-3 py-2 rounded-lg text-xs font-semibold text-teal-100/90 hover:bg-[#003838] hover:text-white transition-all duration-150 group relative">
                             <i data-lucide="calendar-days"
                                 class="w-4 h-4 mr-3 text-teal-400/80 group-hover:text-white transition-colors shrink-0"></i>
-                            <span class="sidebar-text truncate">Leaves & WFH</span>
+                            <span class="sidebar-text truncate flex-1">Leaves & WFH</span>
+                            <span data-nav-badge="pending_approvals" class="sidebar-badge hidden ml-2 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-slate-900 font-mono leading-none"></span>
                             <span class="sidebar-tooltip">Leaves & WFH</span>
                         </a>
                     </li>
@@ -304,7 +302,8 @@
                             class="nav-item flex items-center px-3 py-2 rounded-lg text-xs font-semibold text-teal-100/90 hover:bg-[#003838] hover:text-white transition-all duration-150 group relative">
                             <i data-lucide="wallet-cards"
                                 class="w-4 h-4 mr-3 text-teal-400/80 group-hover:text-white transition-colors shrink-0"></i>
-                            <span class="sidebar-text truncate">Payroll & Payslips</span>
+                            <span class="sidebar-text truncate flex-1">Payroll & Payslips</span>
+                            <span data-nav-badge="draft_payslips" class="sidebar-badge hidden ml-2 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-teal-300 text-slate-900 font-mono leading-none"></span>
                             <span class="sidebar-tooltip">Payroll & Payslips</span>
                         </a>
                     </li>
@@ -373,7 +372,8 @@
                             class="nav-item flex items-center px-3 py-2 rounded-lg text-xs font-semibold text-teal-100/90 hover:bg-[#003838] hover:text-white transition-all duration-150 group relative">
                             <i data-lucide="file-check-2"
                                 class="w-4 h-4 mr-3 text-teal-400/80 group-hover:text-white transition-colors shrink-0"></i>
-                            <span class="sidebar-text truncate">KYC Compliance Matrix</span>
+                            <span class="sidebar-text truncate flex-1">KYC Compliance Matrix</span>
+                            <span data-nav-badge="pending_docs" class="sidebar-badge hidden ml-2 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-400 text-slate-900 font-mono leading-none"></span>
                             <span class="sidebar-tooltip">KYC Compliance Matrix</span>
                         </a>
                     </li>
@@ -478,11 +478,11 @@
     {% endif %}
 
     <!-- Main Content Area -->
-    <main class="flex-1 flex flex-col h-full overflow-hidden bg-slate-50 min-w-0">
+    <main class="flex-1 flex flex-col h-full overflow-hidden bg-[#F4F7F7] min-w-0">
 
         <!-- Top Navigation Bar -->
         <header
-            class="h-14 sm:h-16 bg-white border-b border-slate-200 flex items-center justify-between px-3 sm:px-6 shrink-0 z-10 shadow-xs">
+            class="h-14 sm:h-16 bg-white/95 backdrop-blur-md border-b border-slate-200/80 flex items-center justify-between px-3 sm:px-6 shrink-0 z-20 shadow-xs">
             <div class="flex items-center space-x-2 sm:space-x-3 min-w-0 flex-1 mr-2">
                 {% if user %}
                 <!-- Mobile Menu Button -->
@@ -507,6 +507,59 @@
             </div>
 
             <div class="flex items-center space-x-2 shrink-0">
+                {% if user %}
+                <!-- Role-Aware Global Quick Actions Dropdown -->
+                <div class="relative" id="quickActionsWrapper">
+                    <button type="button" onclick="toggleQuickActionsMenu(event)"
+                        class="inline-flex items-center justify-center px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-bold text-teal-800 bg-teal-50/90 hover:bg-teal-100 border border-teal-200/80 transition-all active:scale-95 cursor-pointer"
+                        title="Quick Actions" aria-label="Quick Actions" aria-expanded="false" id="quickActionsBtn">
+                        <i data-lucide="plus" class="w-4 h-4 sm:mr-1"></i>
+                        <span class="hidden sm:inline">Quick</span>
+                    </button>
+                    <div id="quickActionsMenu"
+                        class="hidden absolute right-0 mt-2 w-56 bg-white rounded-2xl border border-slate-200 shadow-dropdown py-2 z-50">
+                        <div class="px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                            Quick Actions
+                        </div>
+                        {% if user.role in ['super_admin', 'admin', 'hr', 'hr_admin'] %}
+                        <a href="/employees/create" class="flex items-center px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-teal-50 hover:text-teal-800 transition-colors">
+                            <i data-lucide="user-plus" class="w-4 h-4 mr-2.5 text-teal-600"></i> Add Employee
+                        </a>
+                        <a href="/leaves?tab=approvals" class="flex items-center px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-teal-50 hover:text-teal-800 transition-colors">
+                            <i data-lucide="calendar-check-2" class="w-4 h-4 mr-2.5 text-amber-600"></i> Review Leave Approvals
+                        </a>
+                        <a href="/attendance" class="flex items-center px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-teal-50 hover:text-teal-800 transition-colors">
+                            <i data-lucide="clock" class="w-4 h-4 mr-2.5 text-teal-600"></i> Attendance &amp; Manual Entry
+                        </a>
+                        <a href="/payroll" class="flex items-center px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-teal-50 hover:text-teal-800 transition-colors">
+                            <i data-lucide="wallet-cards" class="w-4 h-4 mr-2.5 text-teal-600"></i> Payroll &amp; Drafts
+                        </a>
+                        <a href="/documents/compliance" class="flex items-center px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-teal-50 hover:text-teal-800 transition-colors">
+                            <i data-lucide="file-check-2" class="w-4 h-4 mr-2.5 text-teal-600"></i> Verify KYC Docs
+                        </a>
+                        {% if user.role in ['super_admin', 'admin', 'hr_admin'] %}
+                        <a href="/letters/templates" class="flex items-center px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-teal-50 hover:text-teal-800 transition-colors">
+                            <i data-lucide="file-signature" class="w-4 h-4 mr-2.5 text-teal-600"></i> Letter Templates
+                        </a>
+                        {% endif %}
+                        <div class="my-1.5 border-t border-slate-100"></div>
+                        {% endif %}
+                        {% if user.role != 'super_admin' %}
+                        <a href="/leaves" class="flex items-center px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-teal-50 hover:text-teal-800 transition-colors">
+                            <i data-lucide="calendar-plus" class="w-4 h-4 mr-2.5 text-emerald-600"></i> Apply Leave / WFH
+                        </a>
+                        <a href="/my-documents" class="flex items-center px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-teal-50 hover:text-teal-800 transition-colors">
+                            <i data-lucide="upload" class="w-4 h-4 mr-2.5 text-emerald-600"></i> Upload My KYC
+                        </a>
+                        {% endif %}
+                        {% if user.role == 'manager' %}
+                        <a href="/leaves?tab=approvals" class="flex items-center px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-teal-50 hover:text-teal-800 transition-colors">
+                            <i data-lucide="users" class="w-4 h-4 mr-2.5 text-amber-600"></i> Team Approvals
+                        </a>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endif %}
                 {% if user and user.role not in ['super_admin', 'admin'] %}
                 <div id="topbar-attendance-widget" class="flex items-center space-x-2 shrink-0">
                     {% include "attendance/partials/_topbar_widget.html" %}
@@ -866,7 +919,9 @@
                 }
             } catch (e) { }
             const currentPath = window.location.pathname;
-            const navLinks = document.querySelectorAll('.nav-item');
+            const navLinks = Array.from(document.querySelectorAll('.nav-item'));
+            let bestLink = null;
+            let bestLen = -1;
 
             navLinks.forEach(link => {
                 // Auto close sidebar on mobile navigation
@@ -879,20 +934,64 @@
                 const target = link.getAttribute('data-nav-link');
                 if (!target) return;
 
-                const isDashboard = (target === '/dashboard' && currentPath === '/dashboard');
-                const isExactOrChild = (target !== '/dashboard' && (currentPath === target || (target !== '/' && currentPath.startsWith(target))));
-
-                if (isDashboard || isExactOrChild) {
-                    link.classList.remove('text-[#E0F4F4]', 'text-teal-100/90', 'hover:bg-[#005050]', 'hover:bg-[#003838]', 'hover:text-white');
-                    link.classList.add('bg-[#008080]', 'text-white', 'shadow-md', 'shadow-[#008080]/30');
-
-                    const icon = link.querySelector('i');
-                    if (icon) {
-                        icon.classList.remove('text-[#B3E3E3]', 'text-teal-400/80');
-                        icon.classList.add('text-white');
+                const isExact = (currentPath === target);
+                const isChild = (target !== '/' && target !== '/dashboard' && currentPath.startsWith(target + '/'));
+                if (isExact || isChild) {
+                    if (target.length > bestLen) {
+                        bestLen = target.length;
+                        bestLink = link;
                     }
                 }
             });
+
+            if (bestLink) {
+                bestLink.classList.remove('text-[#E0F4F4]', 'text-teal-100/90', 'hover:bg-[#005050]', 'hover:bg-[#003838]', 'hover:text-white');
+                bestLink.classList.add('bg-[#008080]', 'text-white', 'shadow-md', 'shadow-[#008080]/30');
+
+                const icon = bestLink.querySelector('i');
+                if (icon) {
+                    icon.classList.remove('text-[#B3E3E3]', 'text-teal-400/80');
+                    icon.classList.add('text-white');
+                }
+            }
+
+            // Populate sidebar pending count badges asynchronously
+            window.refreshNavBadges = function () {
+                if (!document.querySelector('[data-nav-badge]')) return;
+                fetch('/dashboard/nav-badges', { headers: { 'Accept': 'application/json' }, cache: 'no-store' })
+                    .then(r => r.ok ? r.json() : null)
+                    .then(data => {
+                        if (!data) return;
+                        Object.keys(data).forEach(key => {
+                            const val = parseInt(data[key], 10) || 0;
+                            document.querySelectorAll(`[data-nav-badge="${key}"]`).forEach(el => {
+                                if (val > 0) {
+                                    el.textContent = val > 99 ? '99+' : String(val);
+                                    el.classList.remove('hidden');
+                                } else {
+                                    el.textContent = '';
+                                    el.classList.add('hidden');
+                                }
+                            });
+                        });
+                    })
+                    .catch(() => {});
+            };
+            window.refreshNavBadges();
+        });
+
+        // Auto-refresh sidebar badges after any successful mutating HTMX request
+        document.body.addEventListener('htmx:afterRequest', function (evt) {
+            const detail = evt.detail || {};
+            const verb = (detail.requestConfig && detail.requestConfig.verb || 'get').toLowerCase();
+            if (detail.successful && verb !== 'get' && typeof window.refreshNavBadges === 'function') {
+                window.refreshNavBadges();
+            }
+        });
+        document.body.addEventListener('navBadges:refresh', function () {
+            if (typeof window.refreshNavBadges === 'function') {
+                window.refreshNavBadges();
+            }
         });
 
         // Active check-in duration timer
@@ -948,9 +1047,23 @@
             }
         });
 
+        function toggleQuickActionsMenu(e) {
+            if (e) e.stopPropagation();
+            const menu = document.getElementById('quickActionsMenu');
+            const btn = document.getElementById('quickActionsBtn');
+            const bellMenu = document.getElementById('notificationBellMenu');
+            if (bellMenu) bellMenu.classList.add('hidden');
+            if (menu) {
+                const isHidden = menu.classList.toggle('hidden');
+                if (btn) btn.setAttribute('aria-expanded', String(!isHidden));
+            }
+        }
+
         function toggleNotificationBellMenu(e) {
             if (e) e.stopPropagation();
             const menu = document.getElementById('notificationBellMenu');
+            const quickMenu = document.getElementById('quickActionsMenu');
+            if (quickMenu) quickMenu.classList.add('hidden');
             if (menu) menu.classList.toggle('hidden');
         }
         document.addEventListener('click', function (e) {
@@ -958,6 +1071,24 @@
             const menu = document.getElementById('notificationBellMenu');
             if (wrapper && menu && !wrapper.contains(e.target)) {
                 menu.classList.add('hidden');
+            }
+            const qWrap = document.getElementById('quickActionsWrapper');
+            const qMenu = document.getElementById('quickActionsMenu');
+            const qBtn = document.getElementById('quickActionsBtn');
+            if (qWrap && qMenu && !qWrap.contains(e.target)) {
+                qMenu.classList.add('hidden');
+                if (qBtn) qBtn.setAttribute('aria-expanded', 'false');
+            }
+        });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') {
+                const qMenu = document.getElementById('quickActionsMenu');
+                const qBtn = document.getElementById('quickActionsBtn');
+                const nMenu = document.getElementById('notificationBellMenu');
+                if (qMenu) qMenu.classList.add('hidden');
+                if (qBtn) qBtn.setAttribute('aria-expanded', 'false');
+                if (nMenu) nMenu.classList.add('hidden');
+                if (typeof window.closeOverrideReasonModal === 'function') window.closeOverrideReasonModal();
             }
         });
 
@@ -975,7 +1106,45 @@
                 }
             }
         }, { passive: true });
+        window.openOverrideReasonModal = function (btn) {
+            const modal = document.getElementById('overrideReasonModal');
+            if (!modal || !btn) return;
+            const textEl = document.getElementById('overrideReasonModalText');
+            const metaEl = document.getElementById('overrideReasonModalMeta');
+            if (textEl) textEl.textContent = btn.dataset.reason || 'No reason provided.';
+            if (metaEl) metaEl.textContent = btn.dataset.meta || '';
+            modal.classList.remove('hidden');
+        };
+        window.closeOverrideReasonModal = function () {
+            const modal = document.getElementById('overrideReasonModal');
+            if (modal) modal.classList.add('hidden');
+        };
     </script>
+    <!-- Global Override Reason Modal -->
+    <div id="overrideReasonModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs" onclick="if (event.target === this) window.closeOverrideReasonModal()">
+        <div class="bg-white rounded-2xl max-w-md w-full border border-slate-200 shadow-2xl p-5 space-y-3" role="dialog" aria-modal="true" aria-labelledby="overrideReasonModalTitle">
+            <div class="flex items-start justify-between gap-3">
+                <div class="flex items-center space-x-3 min-w-0">
+                    <div class="w-9 h-9 rounded-xl bg-amber-600 text-white shadow-sm flex items-center justify-center shrink-0">
+                        <i data-lucide="edit-2" class="w-4 h-4"></i>
+                    </div>
+                    <div class="min-w-0">
+                        <h3 id="overrideReasonModalTitle" class="text-sm font-bold text-slate-900 font-heading">Override Reason</h3>
+                        <p id="overrideReasonModalMeta" class="text-[11px] font-mono text-slate-500 truncate"></p>
+                    </div>
+                </div>
+                <button type="button" onclick="window.closeOverrideReasonModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer transition-colors" aria-label="Close">
+                    <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+            </div>
+            <div class="rounded-xl bg-amber-50 border border-amber-200 p-3.5 max-h-60 overflow-y-auto">
+                <p id="overrideReasonModalText" class="text-xs text-amber-950 whitespace-pre-wrap break-words leading-relaxed"></p>
+            </div>
+            <div class="flex justify-end pt-1">
+                <button type="button" onclick="window.closeOverrideReasonModal()" class="px-4 py-1.5 rounded-lg text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 cursor-pointer transition-colors">Close</button>
+            </div>
+        </div>
+    </div>
     <!-- HRMS Universal Custom Select Engine -->
     <script src="/static/js/custom-select.js"></script>
     <!-- HRMS Table & Record Pagination Engine -->

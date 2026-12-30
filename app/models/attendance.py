@@ -32,6 +32,10 @@ class Attendance(Base):
     work_mode = Column(String(50), default="office")  # 'office', 'wfh', 'remote'
     wfh_request_id = Column(Integer, ForeignKey("wfh_requests.id"), nullable=True, index=True)
 
+    # Shift Policy Snapshot (locked on first punch of the day)
+    expected_hours = Column(Float, nullable=True)
+    expected_half_day_hours = Column(Float, nullable=True)
+
     employee = relationship("Employee", back_populates="attendances")
     wfh_request = relationship("WfhRequest", foreign_keys=[wfh_request_id])
 

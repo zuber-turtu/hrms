@@ -1,5 +1,5 @@
 <div id="employeesTableContainer" class="overflow-hidden">
-    <div class="overflow-x-auto touch-scroll">
+    <div class="overflow-x-auto touch-scroll table-scroll-viewport">
         <table class="min-w-full divide-y divide-slate-200" id="employeesTable">
             <thead class="bg-slate-50 border-b border-slate-200">
                 <tr>
@@ -104,17 +104,19 @@
     <input type="hidden" id="employeeLetterInput" name="letter" value="{{ current_letter if current_letter is not none else 'ALL' }}">
 
     <!-- Universal Pagination Footer Partial -->
-    {% set include_inputs = "#employeeSearch, #roleFilter, #zoneFilter, #sortSelector, #employeeLetterInput" %}
+    {% set include_inputs = "#employeeSearch, #statusFilter, #roleFilter, #zoneFilter, #sortSelector, #employeeLetterInput" %}
     {% set target_id = "#employeesTableContainer" %}
     {% set url_path = "/employees" %}
     {% set entity_label = "staff" %}
     {% include "partials/_pagination.html" %}
 
+    {% if request.headers.get("HX-Request") %}
     <!-- Out-of-band update for staff count badge in top toolbar -->
-    <span id="emp-count-badge" hx-swap-oob="true" class="px-2 py-0.5 rounded-md text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200">
-        {{ page_data.total if page_data else employees|length }}
+    <span id="emp-count-badge" hx-swap-oob="true" class="px-2 py-0.5 rounded-md text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200 tabular-nums">
+        {{ page_data.total_records if page_data else employees|length }}
     </span>
     <span id="emp-all-letter-count" hx-swap-oob="true" class="text-[10px] opacity-80">({{ total_employees_count if total_employees_count is defined else employees|length }})</span>
+    {% endif %}
 </div>
 <script>
     if (typeof lucide !== 'undefined') {

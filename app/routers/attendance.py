@@ -16,6 +16,11 @@ from app.models.audit import AuditLog
 from app.dependencies import require_auth, RoleChecker
 from app.config import settings
 from app.utils.geofence import validate_punch_geofence, get_active_wfh_request
+from app.services.attendance_policy import (
+    get_company_hour_targets,
+    get_snapshot_hours_for_day,
+    resolve_group_hour_targets,
+)
 from app.services.excel_exporter import export_attendance_excel, export_attendance_monthly_matrix_excel
 
 from app.utils.timezone import get_ist_today, get_ist_now
@@ -116,8 +121,11 @@ async def attendance_log(
                 Attendance.date <= datetime.date(sel_yr, 12, 31),
             )
     else:
-        window_start = today - datetime.timedelta(days=45)
-        query = query.filter(Attendance.date >= window_start)
+        # When filtering specifically for missed check-outs with no date/month/year filter,
+        # show ALL unfixed past missed punches so older unresolved records aren't hidden.
+        if not (status and status.strip().lower() == "missed"):
+            window_start = today - datetime.timedelta(days=45)
+            query = query.filter(Attendance.date >= window_start)
 
     # Search keyword filtering directly in SQL
     if q and q.strip():
@@ -146,7 +154,12 @@ async def attendance_log(
     if status and status.strip() and status.strip() != "all":
         st = status.strip().lower()
         if st == "missed":
-            query = query.filter(Attendance.check_out.is_(None), Attendance.date < today)
+            query = query.filter(
+                Attendance.check_in.isnot(None),
+                Attendance.check_out.is_(None),
+                Attendance.date < today,
+                Attendance.is_overridden == False,
+            )
         elif st == "overridden":
             query = query.filter(Attendance.is_overridden == True)
         elif st == "normal":
@@ -171,7 +184,7 @@ async def attendance_log(
     )
 
     company = db.query(Company).first()
-    standard_hours = float(company.standard_hours_per_day or 7.0) if company else 7.0
+    standard_hours, half_day_hours = get_company_hour_targets(db, company)
 
     # Stage 2: Fetch only the punch rows matching those target pairs
     logs_data = []
@@ -266,7 +279,8 @@ async def attendance_log(
             total_active_str = f"{hrs:02d}:{mins:02d}:{secs:02d}"
 
             has_active_session = any(not l.check_out and l.date == today for l in group_logs)
-            if not is_missed and not has_active_session and not is_overridden and total_seconds < (standard_hours * 3600):
+            day_std_hours, _ = resolve_group_hour_targets(group_logs, standard_hours, half_day_hours)
+            if not is_missed and not has_active_session and not is_overridden and total_seconds < (day_std_hours * 3600):
                 is_missed = True
             
             latest_log = group_logs[0]
@@ -435,6 +449,7 @@ async def check_in(
         mode = "wfh" if active_wfh else ("office" if not geo_res.is_exempt else "remote")
         wfh_id = active_wfh.id if active_wfh else None
         now_time = get_ist_now()
+        exp_hours, exp_half_hours = get_snapshot_hours_for_day(db, current_user.id, today)
 
         log = Attendance(
             employee_id=current_user.id,
@@ -447,6 +462,8 @@ async def check_in(
             check_in_location_name=geo_res.location_name,
             work_mode=mode,
             wfh_request_id=wfh_id,
+            expected_hours=exp_hours,
+            expected_half_day_hours=exp_half_hours,
         )
         db.add(log)
         db.commit()
@@ -714,6 +731,7 @@ async def manual_attendance_entry(
 
     safe_mode = work_mode.strip().lower() if work_mode and work_mode.strip().lower() in ["office", "wfh", "remote"] else "office"
     clean_reason = reason.strip() or "Manual HR Entry"
+    exp_hours, exp_half_hours = get_snapshot_hours_for_day(db, target_emp.id, target_date)
 
     new_log = Attendance(
         employee_id=target_emp.id,
@@ -723,6 +741,8 @@ async def manual_attendance_entry(
         is_overridden=True,
         override_reason=clean_reason,
         work_mode=safe_mode,
+        expected_hours=exp_hours,
+        expected_half_day_hours=exp_half_hours,
     )
     db.add(new_log)
     db.flush()
@@ -805,8 +825,11 @@ async def export_attendance_logs_excel(
                 Attendance.date <= datetime.date(sel_yr, 12, 31),
             )
     else:
-        window_start = today - datetime.timedelta(days=45)
-        query = query.filter(Attendance.date >= window_start)
+        # When filtering specifically for missed check-outs with no date/month/year filter,
+        # show ALL unfixed past missed punches so older unresolved records aren't hidden.
+        if not (status and status.strip().lower() == "missed"):
+            window_start = today - datetime.timedelta(days=45)
+            query = query.filter(Attendance.date >= window_start)
 
     if q and q.strip():
         search_raw = q.strip()
@@ -833,7 +856,7 @@ async def export_attendance_logs_excel(
     raw_logs = query.order_by(Attendance.date.desc(), Attendance.check_in.asc(), Attendance.id.asc()).all()
 
     company = db.query(Company).first()
-    standard_hours = float(company.standard_hours_per_day or 7.0) if company else 7.0
+    standard_hours, half_day_hours = get_company_hour_targets(db, company)
 
     grouped = defaultdict(list)
     for log in raw_logs:
@@ -873,7 +896,8 @@ async def export_attendance_logs_excel(
                 total_seconds += max(0, diff)
 
         has_active_session = any(not l.check_out and l.date == today for l in group_logs)
-        if not is_missed and not has_active_session and not is_overridden and total_seconds < (standard_hours * 3600):
+        day_std_hours, _ = resolve_group_hour_targets(group_logs, standard_hours, half_day_hours)
+        if not is_missed and not has_active_session and not is_overridden and total_seconds < (day_std_hours * 3600):
             is_missed = True
 
         if status and status.strip() and status.strip() != "all":
@@ -1009,8 +1033,7 @@ async def get_attendance_calendar_data(
 
     company = db.query(Company).first()
     week_off_days = sorted(get_company_week_offs(company))
-    standard_hours = float(company.standard_hours_per_day or 7.0) if company else 7.0
-    half_day_hours = float(company.half_day_threshold_hours or (standard_hours / 2.0)) if company else (standard_hours / 2.0)
+    standard_hours, half_day_hours = get_company_hour_targets(db, company)
 
     rows = (
         db.query(Attendance)
@@ -1165,7 +1188,8 @@ async def get_attendance_calendar_data(
                 (leave_entry and leave_entry["status"] == "approved" and leave_entry.get("is_half_day"))
                 or (wfh_entry and wfh_entry["status"] == "approved" and wfh_entry.get("is_half_day"))
             )
-            required_hours = half_day_hours if has_half_day_approved else standard_hours
+            day_std_hours, day_half_hours = resolve_group_hour_targets(group_logs, standard_hours, half_day_hours)
+            required_hours = day_half_hours if has_half_day_approved else day_std_hours
             if not is_missed and not has_active and not is_overridden and total_seconds < (required_hours * 3600):
                 is_missed = True
 

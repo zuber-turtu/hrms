@@ -9,7 +9,13 @@ import secrets
 from app.database import get_db
 from app.models.employee import Employee
 from app.models.audit import AuditLog
-from app.dependencies import verify_password, create_access_token, get_password_hash, require_auth
+from app.dependencies import (
+    verify_password,
+    create_access_token,
+    get_password_hash,
+    require_auth,
+    get_current_user,
+)
 from app.config import settings
 from app.utils.rate_limiter import login_rate_limiter
 from app.templates_config import templates
@@ -24,8 +30,15 @@ router = APIRouter()
 
 
 @router.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request):
-    return templates.TemplateResponse(request, "auth/login.html")
+async def login_page(
+    request: Request,
+    current_user: Optional[Employee] = Depends(get_current_user),
+):
+    if current_user and current_user.is_active:
+        return RedirectResponse(url="/dashboard", status_code=status.HTTP_302_FOUND)
+    response = templates.TemplateResponse(request, "auth/login.html")
+    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return response
 
 
 @router.post("/login")

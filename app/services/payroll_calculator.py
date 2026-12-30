@@ -85,15 +85,27 @@ def compute_payroll_breakdown(
     ).all()
 
     att_by_day: Dict[datetime.date, float] = {}
-    for a in attendances:
+    half_day_by_day: Dict[datetime.date, float] = {}
+    ordered_attendances = sorted(
+        attendances,
+        key=lambda a: (
+            a.date or datetime.date.max,
+            a.check_in if a.check_in is not None else datetime.datetime.max,
+            a.id if a.id is not None else 0,
+        ),
+    )
+    for a in ordered_attendances:
         if not a.date:
             continue
+        if a.date not in half_day_by_day and a.expected_half_day_hours is not None:
+            half_day_by_day[a.date] = float(a.expected_half_day_hours)
+        day_half_thr = half_day_by_day.get(a.date, half_day_threshold)
         if a.check_in and a.check_out:
             hrs = max(0.0, (a.check_out - a.check_in).total_seconds() / 3600.0)
             att_by_day[a.date] = att_by_day.get(a.date, 0.0) + hrs
         elif a.check_in:
             # Overridden or active today punch counts as full day; unclosed past punch counts as half-day
-            hrs = half_day_threshold if (a.is_overridden or a.date == today) else (half_day_threshold * 0.5)
+            hrs = day_half_thr if (a.is_overridden or a.date == today) else (day_half_thr * 0.5)
             att_by_day[a.date] = att_by_day.get(a.date, 0.0) + hrs
 
     # Approved leaves overlapping this month
@@ -142,7 +154,8 @@ def compute_payroll_breakdown(
         hrs = att_by_day.get(cur)
         att_credit = 0.0
         if hrs is not None:
-            att_credit = 1.0 if hrs >= half_day_threshold else 0.5
+            day_half_thr = half_day_by_day.get(cur, half_day_threshold)
+            att_credit = 1.0 if hrs >= day_half_thr else 0.5
 
         paid_lv = paid_leave_by_day.get(cur, 0.0)
         unpaid_lv = unpaid_leave_by_day.get(cur, 0.0)

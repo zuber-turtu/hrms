@@ -60,6 +60,8 @@ def ensure_schema_columns(db_engine):
                 "check_out_in_range": "BOOLEAN DEFAULT FALSE",
                 "work_mode": "VARCHAR(50) DEFAULT 'office'",
                 "wfh_request_id": "INTEGER",
+                "expected_hours": "FLOAT",
+                "expected_half_day_hours": "FLOAT",
             },
             "company": {
                 "tagline": "VARCHAR(255)",
@@ -195,6 +197,41 @@ def ensure_schema_columns(db_engine):
                                 print(f"[Dynamic Schema Migration] Added {table_name}.{col.name} ({col_type_str})")
                             except Exception as col_err:
                                 print(f"[Dynamic Schema Migration Warning] {table_name}.{col.name}: {col_err}")
+
+        # 3. One-time idempotent backfill for attendance shift-hour snapshots (never overwrites existing values)
+        if "attendance" in tables and "company" in tables:
+            try:
+                from app.config import settings as app_settings
+                with db_engine.begin() as conn:
+                    comp_row = conn.execute(
+                        text("SELECT standard_hours_per_day, half_day_threshold_hours FROM company LIMIT 1")
+                    ).first()
+                    std_h = (
+                        float(comp_row[0])
+                        if comp_row and comp_row[0]
+                        else float(app_settings.COMPANY_STANDARD_HOURS_PER_DAY or 8.0)
+                    )
+                    half_h = (
+                        float(comp_row[1])
+                        if comp_row and comp_row[1]
+                        else float(app_settings.COMPANY_HALF_DAY_HOURS or (std_h / 2.0))
+                    )
+                    res_std = conn.execute(
+                        text("UPDATE attendance SET expected_hours = :std_h WHERE expected_hours IS NULL"),
+                        {"std_h": std_h},
+                    )
+                    res_half = conn.execute(
+                        text("UPDATE attendance SET expected_half_day_hours = :half_h WHERE expected_half_day_hours IS NULL"),
+                        {"half_h": half_h},
+                    )
+                    if (res_std.rowcount or 0) > 0 or (res_half.rowcount or 0) > 0:
+                        print(
+                            f"[Schema Backfill] Backfilled attendance snapshots "
+                            f"(expected_hours={std_h} on {res_std.rowcount} rows, "
+                            f"expected_half_day_hours={half_h} on {res_half.rowcount} rows)"
+                        )
+            except Exception as bf_err:
+                print(f"[Schema Backfill Warning] attendance expected hours: {bf_err}")
 
     except Exception as e:
         print(f"[Schema Migration Warning] {e}")

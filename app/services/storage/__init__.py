@@ -81,7 +81,11 @@ def get_storage_provider(provider_override: Optional[str] = None) -> BaseStorage
             bucket = getattr(settings, "S3_BUCKET_NAME", None) or os.getenv("S3_BUCKET_NAME", "")
             if bucket and bucket.strip():
                 instance = S3StorageProvider()
-                logger.info(f"Initialized S3/Cloudflare ({provider_name}) Storage Provider")
+                logger.info(
+                    f"Initialized S3/Cloudflare ({provider_name}) Storage Provider "
+                    f"(bucket='{instance.bucket_name}', region='{instance.region_name or 'auto-detect'}', "
+                    f"custom_endpoint={'yes' if instance.endpoint_url else 'no'})"
+                )
             else:
                 logger.warning("S3_BUCKET_NAME not configured. Falling back to Local Storage.")
         except Exception as e:

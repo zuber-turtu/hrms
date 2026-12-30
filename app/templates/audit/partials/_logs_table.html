@@ -1,5 +1,5 @@
 <div id="auditTableContainer" class="overflow-hidden">
-    <div class="overflow-x-auto touch-scroll">
+    <div class="overflow-x-auto touch-scroll table-scroll-viewport">
         <table class="min-w-full divide-y divide-slate-200" id="auditTable">
             <thead class="bg-slate-50/80">
                 <tr>
@@ -25,7 +25,7 @@
                         <!-- Actor Email -->
                         <td class="px-5 py-3 whitespace-nowrap">
                             <div class="flex items-center space-x-2">
-                                <div class="w-6 h-6 rounded-md bg-teal-50 text-teal-700 border border-teal-200 flex items-center justify-center font-bold text-[10px] font-mono">
+                                <div class="w-6 h-6 rounded-md bg-teal-100 text-teal-700 border border-teal-200 flex items-center justify-center font-bold text-[10px] font-mono">
                                     {{ log.actor_email[0]|upper if log.actor_email else 'A' }}
                                 </div>
                                 <span class="font-medium text-slate-900">{{ log.actor_email }}</span>

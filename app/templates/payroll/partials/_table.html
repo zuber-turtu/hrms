@@ -1,5 +1,5 @@
 <div id="payrollTableContainer" class="overflow-hidden">
-    <div class="overflow-x-auto touch-scroll">
+    <div class="overflow-x-auto touch-scroll table-scroll-viewport">
         <table class="w-full border-collapse" id="payslipsTable">
             <thead class="bg-slate-50 border-b border-slate-200">
                 <tr>
@@ -10,8 +10,8 @@
                     {% endif %}
                     <th scope="col" class="min-w-[240px] px-5 py-3.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Employee</th>
                     <th scope="col" class="w-36 px-5 py-3.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Payroll Period</th>
-                    <th scope="col" class="w-36 px-5 py-3.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Paid Days</th>
-                    <th scope="col" class="w-36 px-5 py-3.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Net Payable</th>
+                    <th scope="col" class="w-36 px-5 py-3.5 text-right text-xs font-bold text-slate-500 uppercase tracking-wider">Paid Days</th>
+                    <th scope="col" class="w-36 px-5 py-3.5 text-right text-xs font-bold text-slate-500 uppercase tracking-wider">Net Payable</th>
                     <th scope="col" class="w-32 px-5 py-3.5 text-left text-xs font-bold text-slate-500 uppercase tracking-wider">Status</th>
                     <th scope="col" class="w-48 px-5 py-3.5 text-right text-xs font-bold text-slate-500 uppercase tracking-wider">Actions</th>
                 </tr>
@@ -59,16 +59,16 @@
                             </span>
                         </td>
 
-                        <!-- Days Worked -->
-                        <td class="w-36 px-5 py-3.5 whitespace-nowrap">
-                            <span class="text-xs text-slate-700 font-medium">
-                                <strong class="text-slate-900 font-bold">{{ payslip.days_worked or 0 }}</strong> / {{ payslip.payable_days or (company or get_company()).working_days_per_month }} days
+                        <!-- Paid Days -->
+                        <td class="w-36 px-5 py-3.5 whitespace-nowrap text-right">
+                            <span class="text-xs text-slate-700 font-medium tabular-nums">
+                                <strong class="text-slate-900 font-bold">{{ payslip.days_worked or 0 }}</strong> / {{ payslip.payable_days or (company or get_company()).working_days_per_month }} d
                             </span>
                         </td>
 
                         <!-- Net Salary -->
-                        <td class="w-36 px-5 py-3.5 whitespace-nowrap">
-                            <span class="text-xs sm:text-sm font-bold font-mono text-emerald-700">{{ (company or get_company()).currency_symbol }} {{ "%.2f"|format(payslip.net_salary) }}</span>
+                        <td class="w-36 px-5 py-3.5 whitespace-nowrap text-right">
+                            <span class="text-xs sm:text-sm font-bold font-mono text-emerald-700 tabular-nums">{{ (company or get_company()).currency_symbol }} {{ "%.2f"|format(payslip.net_salary) }}</span>
                         </td>
 
                         <!-- Status -->
@@ -141,6 +141,19 @@
     {% set url_path = "/payroll" %}
     {% set entity_label = "payslips" %}
     {% include "partials/_pagination.html" %}
+
+    {% if request.headers.get("HX-Request") and selected_scope == 'team' and payroll_summary is defined %}
+    <!-- OOB updates for Monthly Payroll Workflow Bar + header count badge -->
+    <span id="payslip-count-badge" hx-swap-oob="true" class="px-2 py-0.5 rounded-md text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200 tabular-nums">{{ page_data.total_records }}</span>
+    <span id="pr-step-all-count" hx-swap-oob="true" class="text-xl font-bold font-mono tabular-nums text-slate-900">{{ payroll_summary.total }}</span>
+    <span id="pr-step-draft-count" hx-swap-oob="true" class="text-xl font-bold font-mono tabular-nums {% if payroll_summary.draft > 0 %}text-amber-700{% else %}text-slate-900{% endif %}">{{ payroll_summary.draft }}</span>
+    <span id="pr-step-finalized-count" hx-swap-oob="true" class="text-xl font-bold font-mono tabular-nums text-teal-800">{{ payroll_summary.finalized }}</span>
+    <span id="pr-step-paid-count" hx-swap-oob="true" class="text-xl font-bold font-mono tabular-nums text-emerald-700">{{ payroll_summary.paid }}</span>
+    <span id="pr-step-net-total" hx-swap-oob="true" class="font-mono font-bold text-slate-900 tabular-nums">{{ (company or get_company()).currency_symbol }} {{ "{:,.0f}".format(payroll_summary.net_total) }}</span>
+    <span id="month-count-ALL" hx-swap-oob="true" class="text-[10px] opacity-80">({{ payroll_summary.total }})</span>
+    {% elif request.headers.get("HX-Request") %}
+    <span id="payslip-count-badge" hx-swap-oob="true" class="px-2 py-0.5 rounded-md text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200 tabular-nums">{{ page_data.total_records }}</span>
+    {% endif %}
 </div>
 <script>
     if (typeof lucide !== 'undefined') {

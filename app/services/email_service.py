@@ -153,6 +153,17 @@ def send_smtp_email(
     if not company:
         company = get_global_company()
 
+    clean_to = (to_email or "").strip() if isinstance(to_email, str) else ""
+    if (
+        not clean_to
+        or clean_to.lower() in ("none", "null")
+        or "@" not in clean_to
+        or "." not in clean_to.split("@", 1)[-1]
+    ):
+        logger.warning(f"Skipping SMTP email to invalid recipient: {to_email!r}")
+        return False
+    to_email = clean_to
+
     company_name = company.name if company and company.name else settings.COMPANY_NAME
 
     # Development / Fallback mode when SMTP credentials are not set
@@ -190,9 +201,11 @@ def send_smtp_email(
         alt_part.attach(MIMEText(html_content, "html", "utf-8"))
         msg.attach(alt_part)
 
-        pdf_attachment = MIMEApplication(attachment_bytes, _subtype="pdf")
-        pdf_attachment.add_header("Content-Disposition", "attachment", filename=attachment_filename)
-        msg.attach(pdf_attachment)
+        mime_raw = (attachment_mime_type or "application/pdf").strip()
+        subtype = mime_raw.split("/", 1)[1] if "/" in mime_raw else "pdf"
+        file_attachment = MIMEApplication(attachment_bytes, _subtype=subtype)
+        file_attachment.add_header("Content-Disposition", "attachment", filename=attachment_filename)
+        msg.attach(file_attachment)
     else:
         msg = MIMEMultipart("alternative")
         msg["Subject"] = subject
@@ -946,7 +959,8 @@ def send_kyc_status_email(
 
     safe_rec = _html.escape(recipient_name or "Employee")
     safe_doc = _html.escape(doc_title)
-    safe_url = _html.escape(portal_url or f"{os.getenv('APP_BASE_URL', 'http://localhost:8000').rstrip('/')}/my-documents", quote=True)
+    resolved_url = portal_url or f"{(settings.APP_BASE_URL or 'http://localhost:8000').rstrip('/')}/my-documents"
+    safe_url = _html.escape(resolved_url, quote=True)
     rej_block = ""
     if is_rejected and rejection_reason and str(rejection_reason).strip():
         rej_block = f"""
@@ -961,7 +975,7 @@ def send_kyc_status_email(
         f"Hello {recipient_name or 'Employee'},\n\n"
         f"Your document '{doc_title}' has been {status_word.lower()}.\n"
         + (f"Reason: {rejection_reason.strip()}\n" if is_rejected and rejection_reason else "")
-        + f"\nView your documents: {portal_url or ''}\n"
+        + f"\nView your documents: {resolved_url}\n"
     )
     html_content = f"""<!DOCTYPE html>
 <html>

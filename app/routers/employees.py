@@ -334,6 +334,14 @@ async def list_employees(
     page_data = paginate_query(query, page=page_num, page_size=page_sz)
 
     zones = db.query(CompanyZone).filter(CompanyZone.is_active == True).order_by(CompanyZone.name.asc()).all()
+    departments_count = db.query(func.count(Department.id)).scalar() or 0
+
+    # Compact scoped staff summary counts (Active vs Inactive)
+    scope_all_q = db.query(Employee)
+    if current_user.role in ["manager", "hr", "hr_admin"]:
+        scope_all_q = apply_subordinate_scope_filter(scope_all_q, current_user, Employee)
+    active_staff_count = scope_all_q.filter(Employee.is_active == True).count()
+    inactive_staff_count = scope_all_q.filter(Employee.is_active == False).count()
 
     context = {
         "request": request,
@@ -341,6 +349,10 @@ async def list_employees(
         "page_data": page_data,
         "employees": page_data.items,
         "total_employees_count": total_scoped_count,
+        "active_staff_count": active_staff_count,
+        "inactive_staff_count": inactive_staff_count,
+        "departments_count": departments_count,
+        "zones_count": len(zones),
         "letter_counts": dict(letter_counts),
         "current_sort": sort_mode,
         "current_letter": selected_letter if selected_letter else "ALL",

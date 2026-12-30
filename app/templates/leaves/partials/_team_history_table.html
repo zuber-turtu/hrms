@@ -4,10 +4,12 @@
     hx-include="#leavesSearch, #roleFilter, #departmentFilter, #statusFilter, #typeFilter, #teamDateFilter, #teamMonthFilter, #teamYearFilter"
     hx-target="#teamHistoryTableContainer"
     hx-swap="outerHTML">
+    {% if request.headers.get("HX-Request") %}
     <span id="teamHistoryTabCount" hx-swap-oob="true" class="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-teal-100 text-teal-800">{{ team_history_page.total_records if team_history_page else (team_history_items|length) }}</span>
+    {% endif %}
 
     <!-- Team History Ledger Table -->
-    <div class="overflow-x-auto rounded-xl border border-slate-200">
+    <div class="overflow-x-auto table-scroll-viewport rounded-xl border border-slate-200">
         <table id="team-history-table" class="min-w-full divide-y divide-slate-200 text-left text-xs">
             <thead class="bg-slate-50 text-slate-600 font-bold uppercase text-[10px] tracking-wider font-heading">
                 <tr>
