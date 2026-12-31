@@ -1,5 +1,6 @@
 import os
 import sys
+import html
 import shutil
 import base64
 import tempfile
@@ -110,11 +111,12 @@ def generate_payslip_html(payslip, company=None, employee=None) -> str:
     if employee is None:
         employee = getattr(payslip, "employee", None)
         
-    company_name = company.name if company and company.name else settings.COMPANY_NAME
-    company_addr = company.address if company and company.address else settings.COMPANY_ADDRESS
-    currency = company.currency_symbol if company and company.currency_symbol else settings.COMPANY_CURRENCY_SYMBOL
-    month_name = get_month_name(payslip.month) if payslip.month else "—"
-    slip_no = f"PAY-{payslip.year or 2026}{(payslip.month or 1):02d}-{(payslip.id or 0):04d}"
+    company_name = html.escape(str(company.name if company and company.name else settings.COMPANY_NAME), quote=True)
+    company_addr = html.escape(str(company.address if company and company.address else settings.COMPANY_ADDRESS), quote=True)
+    raw_currency = company.currency_symbol if company and company.currency_symbol else settings.COMPANY_CURRENCY_SYMBOL
+    currency = html.escape(str(raw_currency), quote=True)
+    month_name = html.escape(str(get_month_name(payslip.month) if payslip.month else "—"), quote=True)
+    slip_no = html.escape(f"PAY-{payslip.year or 2026}{(payslip.month or 1):02d}-{(payslip.id or 0):04d}", quote=True)
     
     if hasattr(payslip.generated_on, 'strftime') and payslip.generated_on:
         date_str = payslip.generated_on.strftime('%b %d, %Y')
@@ -122,17 +124,20 @@ def generate_payslip_html(payslip, company=None, employee=None) -> str:
         date_str = str(payslip.generated_on)
     else:
         date_str = "—"
+    date_str = html.escape(date_str, quote=True)
 
-    emp_name = employee.name if employee and hasattr(employee, 'name') and employee.name else "Employee"
-    emp_id_val = format_emp_code(employee, company) if employee else "EMP-0001"
+    emp_name = html.escape(str(employee.name if employee and hasattr(employee, 'name') and employee.name else "Employee"), quote=True)
+    emp_id_val = html.escape(str(format_emp_code(employee, company) if employee else "EMP-0001"), quote=True)
     
     dept_name = "—"
     if employee and hasattr(employee, 'department') and employee.department:
         dept_name = employee.department.name if hasattr(employee.department, 'name') else str(employee.department)
+    dept_name = html.escape(str(dept_name), quote=True)
         
     desig_title = "—"
     if employee and hasattr(employee, 'designation') and employee.designation:
         desig_title = employee.designation.title if hasattr(employee.designation, 'title') else str(employee.designation)
+    desig_title = html.escape(str(desig_title), quote=True)
         
     emp_bank = "—"
     emp_acc = "—"
@@ -141,31 +146,37 @@ def generate_payslip_html(payslip, company=None, employee=None) -> str:
         emp_bank = payslip.bank_name
     elif employee and hasattr(employee, 'bank_account') and employee.bank_account and employee.bank_account.bank_name:
         emp_bank = employee.bank_account.bank_name
+    emp_bank = html.escape(str(emp_bank), quote=True)
 
     raw_acc = getattr(payslip, 'account_number', None)
     if not raw_acc and employee and hasattr(employee, 'bank_account') and employee.bank_account:
         raw_acc = employee.bank_account.account_number
     if raw_acc:
         emp_acc = mask_account_number(raw_acc)
+    emp_acc = html.escape(str(emp_acc), quote=True)
 
     if payslip and getattr(payslip, 'ifsc_code', None):
         emp_ifsc = payslip.ifsc_code
     elif employee and hasattr(employee, 'bank_account') and employee.bank_account and employee.bank_account.ifsc_code:
         emp_ifsc = employee.bank_account.ifsc_code
+    emp_ifsc = html.escape(str(emp_ifsc), quote=True)
             
     emp_doj = "—"
     if employee and hasattr(employee, 'joining_date') and employee.joining_date:
         emp_doj = str(employee.joining_date)
+    emp_doj = html.escape(emp_doj, quote=True)
         
     emp_pan = "—"
     if employee and hasattr(employee, 'profile') and employee.profile and employee.profile.pan_number:
         emp_pan = employee.profile.pan_number
+    emp_pan = html.escape(str(emp_pan), quote=True)
 
     emp_uan = "—"
     if employee and hasattr(employee, 'profile') and employee.profile and getattr(employee.profile, 'uan_number', None):
         emp_uan = employee.profile.uan_number
     elif employee and hasattr(employee, 'uan_number') and employee.uan_number:
         emp_uan = employee.uan_number
+    emp_uan = html.escape(str(emp_uan), quote=True)
 
     payable_days = payslip.payable_days if payslip.payable_days is not None else 22
     days_worked = payslip.days_worked if payslip.days_worked is not None else 0.0
@@ -182,7 +193,10 @@ def generate_payslip_html(payslip, company=None, employee=None) -> str:
     gross_earnings = basic + hra + allowances + bonus
     total_deductions = pf + tax + other_deductions
     net_salary = payslip.net_salary or 0.0
-    amount_in_words = number_to_words(net_salary, "Dollars" if currency == "$" else "Rupees")
+    amount_in_words = html.escape(
+        str(number_to_words(net_salary, "Dollars" if raw_currency == "$" else "Rupees")),
+        quote=True,
+    )
 
     # Embed local logo safely
     logo_base64 = ""
@@ -199,11 +213,11 @@ def generate_payslip_html(payslip, company=None, employee=None) -> str:
     statutory_parts = []
     if company:
         if getattr(company, "cin", None) and str(company.cin).strip():
-            statutory_parts.append(f"CIN: {str(company.cin).strip()}")
+            statutory_parts.append(f"CIN: {html.escape(str(company.cin).strip(), quote=True)}")
         if getattr(company, "gstin", None) and str(company.gstin).strip():
-            statutory_parts.append(f"GSTIN: {str(company.gstin).strip()}")
+            statutory_parts.append(f"GSTIN: {html.escape(str(company.gstin).strip(), quote=True)}")
         if getattr(company, "pan", None) and str(company.pan).strip():
-            statutory_parts.append(f"PAN: {str(company.pan).strip()}")
+            statutory_parts.append(f"PAN: {html.escape(str(company.pan).strip(), quote=True)}")
     
     statutory_markup = f'<p class="text-[10px] text-slate-400 mt-0.5 font-mono">{" • ".join(statutory_parts)}</p>' if statutory_parts else ''
 
@@ -639,16 +653,16 @@ def generate_payslip_pdf_reportlab(payslip, company=None, employee=None) -> Byte
     statutory_parts_rl = []
     if company:
         if getattr(company, "cin", None) and str(company.cin).strip():
-            statutory_parts_rl.append(f"CIN: {str(company.cin).strip()}")
+            statutory_parts_rl.append(f"CIN: {html.escape(str(company.cin).strip())}")
         if getattr(company, "gstin", None) and str(company.gstin).strip():
-            statutory_parts_rl.append(f"GSTIN: {str(company.gstin).strip()}")
+            statutory_parts_rl.append(f"GSTIN: {html.escape(str(company.gstin).strip())}")
         if getattr(company, "pan", None) and str(company.pan).strip():
-            statutory_parts_rl.append(f"PAN: {str(company.pan).strip()}")
+            statutory_parts_rl.append(f"PAN: {html.escape(str(company.pan).strip())}")
 
     header_left_text = [
-        Paragraph(f"<b>{company_name.upper()}</b>", company_title_style),
+        Paragraph(f"<b>{html.escape(str(company_name)).upper()}</b>", company_title_style),
         Spacer(1, 1),
-        Paragraph(company_addr, company_sub_style),
+        Paragraph(html.escape(str(company_addr)), company_sub_style),
     ]
     if statutory_parts_rl:
         header_left_text.append(Paragraph(" • ".join(statutory_parts_rl), company_sub_style))
@@ -763,19 +777,19 @@ def generate_payslip_pdf_reportlab(payslip, company=None, employee=None) -> Byte
 
     meta_left = [
         [Paragraph("<b>EMPLOYEE IDENTIFICATION</b>", section_subhead_style), Paragraph("", cell_value_style)],
-        [Paragraph("Employee Name:", cell_label_style), Paragraph(f"<b>{emp_name}</b>", cell_value_bold)],
-        [Paragraph("Employee ID:", cell_label_style), Paragraph(str(emp_id_val), cell_mono_bold)],
-        [Paragraph("Department:", cell_label_style), Paragraph(str(dept_name), cell_value_style)],
-        [Paragraph("Designation:", cell_label_style), Paragraph(str(desig_title), cell_value_style)],
-        [Paragraph("Date of Joining:", cell_label_style), Paragraph(str(emp_doj), cell_value_style)],
+        [Paragraph("Employee Name:", cell_label_style), Paragraph(f"<b>{html.escape(str(emp_name))}</b>", cell_value_bold)],
+        [Paragraph("Employee ID:", cell_label_style), Paragraph(html.escape(str(emp_id_val)), cell_mono_bold)],
+        [Paragraph("Department:", cell_label_style), Paragraph(html.escape(str(dept_name)), cell_value_style)],
+        [Paragraph("Designation:", cell_label_style), Paragraph(html.escape(str(desig_title)), cell_value_style)],
+        [Paragraph("Date of Joining:", cell_label_style), Paragraph(html.escape(str(emp_doj)), cell_value_style)],
     ]
     meta_right = [
         [Paragraph("<b>PAYMENT & STATUTORY DETAILS</b>", section_subhead_style), Paragraph("", cell_value_style)],
-        [Paragraph("Bank Name:", cell_label_style), Paragraph(str(emp_bank), cell_value_style)],
-        [Paragraph("Bank Account No:", cell_label_style), Paragraph(str(emp_acc), cell_mono_bold)],
-        [Paragraph("IFSC Code:", cell_label_style), Paragraph(str(emp_ifsc), cell_mono_bold)],
-        [Paragraph("PAN Number:", cell_label_style), Paragraph(str(emp_pan), cell_mono_bold)],
-        [Paragraph("PF / UAN No:", cell_label_style), Paragraph(str(emp_uan), cell_mono_bold)],
+        [Paragraph("Bank Name:", cell_label_style), Paragraph(html.escape(str(emp_bank)), cell_value_style)],
+        [Paragraph("Bank Account No:", cell_label_style), Paragraph(html.escape(str(emp_acc)), cell_mono_bold)],
+        [Paragraph("IFSC Code:", cell_label_style), Paragraph(html.escape(str(emp_ifsc)), cell_mono_bold)],
+        [Paragraph("PAN Number:", cell_label_style), Paragraph(html.escape(str(emp_pan)), cell_mono_bold)],
+        [Paragraph("PF / UAN No:", cell_label_style), Paragraph(html.escape(str(emp_uan)), cell_mono_bold)],
     ]
 
     t_meta_left = Table(meta_left, colWidths=[88, 175])
@@ -943,13 +957,13 @@ def generate_payslip_pdf_reportlab(payslip, company=None, employee=None) -> Byte
     # 7. Footer
     disclaimer = [
         Paragraph("<b>Official Authenticated Statement</b>", ParagraphStyle('DisclH', parent=cell_value_bold, textColor=c_teal)),
-        Paragraph(f"*Computer-generated official salary certificate issued by {company_name}. Does not require physical signature.", footer_text_style),
+        Paragraph(f"*Computer-generated official salary certificate issued by {html.escape(str(company_name))}. Does not require physical signature.", footer_text_style),
         Paragraph(f"HASH: AUTH-PAY-{payslip.year}{payslip.month:02d}-{payslip.id:04d}-VERIFIED", ParagraphStyle('SecHash', parent=footer_text_style, fontName=f_mono, fontSize=5.5))
     ]
     signatory = [
         Paragraph("____________________________", footer_sign_style),
         Paragraph("<b>Authorized Signatory</b>", footer_sign_style),
-        Paragraph(f"{company_name}", ParagraphStyle('SubComp', parent=footer_sign_style, fontSize=6.5, textColor=c_text_secondary))
+        Paragraph(f"{html.escape(str(company_name))}", ParagraphStyle('SubComp', parent=footer_sign_style, fontSize=6.5, textColor=c_text_secondary))
     ]
 
     footer_table = Table([[disclaimer, signatory]], colWidths=[367, 180])

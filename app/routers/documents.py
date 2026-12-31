@@ -20,7 +20,12 @@ from app.services.storage import get_storage_provider
 from app.utils.timezone import get_ist_now
 from app.utils.flash import flash_redirect
 from app.services.notification_service import notify_document_event
-from app.utils.permissions import assert_can_manage_employee, can_manage_employee
+from app.utils.permissions import (
+    assert_can_manage_employee,
+    can_manage_employee,
+    can_access_subordinate,
+    apply_subordinate_scope_filter,
+)
 from app.services.excel_exporter import export_kyc_compliance_excel
 from app.utils.pagination import paginate_query
 
@@ -342,11 +347,12 @@ async def upload_employee_document(
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
 
-    # Authorization Check
+    # Authorization Check (hierarchical + zone/assigned-HR scope)
     is_hr = current_user.role in ["super_admin", "admin", "hr", "hr_admin"] or getattr(current_user, "is_super_admin", False)
     is_self = current_user.id == emp_id
-    if not is_self and not is_hr:
-        raise HTTPException(status_code=403, detail="Operation not permitted")
+    if not is_self:
+        if not is_hr or not can_access_subordinate(current_user, employee):
+            raise HTTPException(status_code=403, detail="Operation not permitted")
 
     parsed_doc_type_id = int(document_type_id.strip()) if document_type_id and str(document_type_id).strip().isdigit() and int(document_type_id.strip()) > 0 else None
 
@@ -715,18 +721,22 @@ async def documents_compliance_dashboard(
         dept_id = int(str(department_id).strip())
 
     base_query = db.query(Employee).filter(Employee.is_active.is_(True))
-    if current_user.role == "manager":
-        base_query = base_query.filter(Employee.department_id == current_user.department_id)
-    elif dept_id:
+    if current_user.role in ["manager", "hr", "hr_admin"]:
+        base_query = apply_subordinate_scope_filter(base_query, current_user, Employee)
+    elif current_user.role != "super_admin" and not getattr(current_user, "is_super_admin", False):
+        base_query = base_query.filter(Employee.role != "super_admin")
+    if dept_id:
         base_query = base_query.filter(Employee.department_id == dept_id)
 
     # 1. Fast SQL Aggregations for Top KPI Cards (no N+1 loops)
     total_employees = base_query.count()
 
     doc_scope = db.query(EmployeeDocument).join(Employee, EmployeeDocument.employee_id == Employee.id).filter(Employee.is_active.is_(True))
-    if current_user.role == "manager":
-        doc_scope = doc_scope.filter(Employee.department_id == current_user.department_id)
-    elif dept_id:
+    if current_user.role in ["manager", "hr", "hr_admin"]:
+        doc_scope = apply_subordinate_scope_filter(doc_scope, current_user, Employee)
+    elif current_user.role != "super_admin" and not getattr(current_user, "is_super_admin", False):
+        doc_scope = doc_scope.filter(Employee.role != "super_admin")
+    if dept_id:
         doc_scope = doc_scope.filter(Employee.department_id == dept_id)
 
     total_pending_verifications = doc_scope.filter(EmployeeDocument.status == "pending").count()
@@ -753,9 +763,11 @@ async def documents_compliance_dashboard(
             EmployeeDocument.status == "verified",
             EmployeeDocument.document_type_id.in_(mand_type_ids)
         )
-        if current_user.role == "manager":
-            verified_subquery = verified_subquery.filter(Employee.department_id == current_user.department_id)
-        elif dept_id:
+        if current_user.role in ["manager", "hr", "hr_admin"]:
+            verified_subquery = apply_subordinate_scope_filter(verified_subquery, current_user, Employee)
+        elif current_user.role != "super_admin" and not getattr(current_user, "is_super_admin", False):
+            verified_subquery = verified_subquery.filter(Employee.role != "super_admin")
+        if dept_id:
             verified_subquery = verified_subquery.filter(Employee.department_id == dept_id)
 
         compliant_emp_rows = verified_subquery.group_by(
@@ -854,9 +866,9 @@ async def export_kyc_compliance_spreadsheet(
         dept_id = int(str(department_id).strip())
 
     query = db.query(Employee).filter(Employee.is_active.is_(True), Employee.role != "super_admin")
-    if current_user.role == "manager":
-        query = query.filter(Employee.department_id == current_user.department_id)
-    elif dept_id:
+    if current_user.role in ["manager", "hr", "hr_admin"]:
+        query = apply_subordinate_scope_filter(query, current_user, Employee)
+    if dept_id:
         query = query.filter(Employee.department_id == dept_id)
 
     if q and q.strip():
@@ -886,7 +898,11 @@ async def export_kyc_compliance_spreadsheet(
         if status_filter == "non_compliant" and is_compliant:
             continue
 
-        missing_slots = [item["doc_type"].name for item in checklist_data["checklist"] if item["status"] == "missing" and item.get("is_mandatory")]
+        missing_slots = [
+            item["type"].title
+            for item in checklist_data["checklist"]
+            if item["status"] == "missing" and item["type"].is_mandatory
+        ]
 
         compliance_rows.append({
             "employee": emp,

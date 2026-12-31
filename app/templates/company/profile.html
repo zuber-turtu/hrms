@@ -2298,10 +2298,12 @@
                             <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
                         </div>
                         <div class="min-w-0 flex-1">
-                            <p class="text-xs font-bold text-slate-900 truncate">${item.title}</p>
-                            <p class="text-[11px] text-slate-500 truncate">${item.subtitle || item.display_name}</p>
+                            <p class="place-title text-xs font-bold text-slate-900 truncate"></p>
+                            <p class="place-sub text-[11px] text-slate-500 truncate"></p>
                         </div>
                     `;
+                    itemEl.querySelector('.place-title').textContent = item.title || '';
+                    itemEl.querySelector('.place-sub').textContent = item.subtitle || item.display_name || '';
 
                     itemEl.addEventListener('click', () => {
                         selectOverviewPlace(item.latitude, item.longitude, item.display_name, item.title);
@@ -2429,10 +2431,12 @@
                             <svg xmlns="http://www.w3.org/2000/svg" class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
                         </div>
                         <div class="min-w-0 flex-1">
-                            <p class="text-xs font-bold text-slate-900 truncate">${item.title}</p>
-                            <p class="text-[11px] text-slate-500 truncate">${item.subtitle || item.display_name}</p>
+                            <p class="place-title text-xs font-bold text-slate-900 truncate"></p>
+                            <p class="place-sub text-[11px] text-slate-500 truncate"></p>
                         </div>
                     `;
+                    itemEl.querySelector('.place-title').textContent = item.title || '';
+                    itemEl.querySelector('.place-sub').textContent = item.subtitle || item.display_name || '';
 
                     itemEl.addEventListener('click', () => {
                         selectModalPlaceResult(item.latitude, item.longitude, item.display_name, item.title, modalType);

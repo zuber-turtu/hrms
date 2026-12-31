@@ -125,7 +125,7 @@ def compute_payroll_breakdown(
     unpaid_leave_by_day: Dict[datetime.date, float] = {}
     for app in approved_leaves:
         is_paid = bool(app.leave_type.is_paid) if app.leave_type else True
-        day_amt = 0.5 if app.is_half_day else 1.0
+        day_amt = 0.5 if (app.is_half_day and app.start_date == app.end_date) else 1.0
         overlap_start = max(app.start_date, start_of_month)
         overlap_end = min(app.end_date, end_of_month)
         cur = overlap_start
@@ -410,9 +410,15 @@ def bulk_generate_payslips(
 
             draft_data = generate_draft_payslip(db, emp.id, month, year)
             if draft_data:
-                payslip = Payslip(**draft_data)
-                db.add(payslip)
-                created_count += 1
+                from sqlalchemy.exc import IntegrityError
+                try:
+                    with db.begin_nested():
+                        payslip = Payslip(**draft_data)
+                        db.add(payslip)
+                        db.flush()
+                    created_count += 1
+                except IntegrityError:
+                    skipped_existing_count += 1
             else:
                 errors.append(f"Failed to generate draft calculation for employee {emp.name} (ID: {emp.id})")
         except Exception as e:
@@ -474,10 +480,21 @@ def bulk_update_payslip_status(
     Freezes bank details on 'finalized' or 'paid'.
     Clears frozen snapshot on 'draft' to allow dynamic re-syncing.
     """
+    from app.utils.permissions import can_access_subordinate
+
     if new_status not in ["draft", "finalized", "paid"]:
         raise ValueError(f"Invalid status '{new_status}'. Allowed: draft, finalized, paid.")
 
+    if not payslip_ids:
+        return {"updated_count": 0, "status": new_status}
+
     payslips = db.query(Payslip).filter(Payslip.id.in_(payslip_ids)).all()
+    if actor is not None:
+        unauthorized = [p for p in payslips if not can_access_subordinate(actor, p.employee)]
+        if unauthorized:
+            raise PermissionError(
+                "Operation not permitted: One or more selected payslips belong to employees outside your scope."
+            )
     updated_count = 0
 
     for p in payslips:
@@ -522,7 +539,18 @@ def bulk_delete_draft_payslips(
     Deletes payslips in bulk.
     Safety rule: ONLY deletes payslips in 'draft' status. Never deletes finalized or paid records.
     """
+    from app.utils.permissions import can_access_subordinate
+
+    if not payslip_ids:
+        return {"deleted_count": 0, "skipped_locked_count": 0}
+
     payslips = db.query(Payslip).filter(Payslip.id.in_(payslip_ids)).all()
+    if actor is not None:
+        unauthorized = [p for p in payslips if not can_access_subordinate(actor, p.employee)]
+        if unauthorized:
+            raise PermissionError(
+                "Operation not permitted: One or more selected payslips belong to employees outside your scope."
+            )
     deleted_count = 0
     skipped_count = 0
 
@@ -556,6 +584,7 @@ def bulk_delete_draft_payslips(
 def bulk_generate_payslips_zip(
     db: Session,
     payslip_ids: List[int],
+    actor: Optional[Employee] = None,
 ) -> io.BytesIO:
     """
     Generates PDF documents for each selected payslip and packages them
@@ -563,10 +592,19 @@ def bulk_generate_payslips_zip(
     Uses ultra-fast vector ReportLab rendering to handle batches in milliseconds.
     """
     from app.services.pdf_generator import generate_payslip_pdf_reportlab
+    from app.utils.permissions import can_access_subordinate
     import os
     
     company = db.query(Company).first()
+    if not payslip_ids:
+        raise ValueError("No payslip IDs provided for ZIP export.")
     payslips = db.query(Payslip).filter(Payslip.id.in_(payslip_ids)).all()
+    if actor is not None:
+        unauthorized = [p for p in payslips if not can_access_subordinate(actor, p.employee)]
+        if unauthorized:
+            raise PermissionError(
+                "Operation not permitted: One or more selected payslips belong to employees outside your scope."
+            )
 
     zip_buffer = io.BytesIO()
     used_names = set()

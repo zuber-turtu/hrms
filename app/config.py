@@ -6,7 +6,17 @@ load_dotenv()
 
 
 class Settings:
-    SECRET_KEY: str = os.getenv("SECRET_KEY", "fallback_secret_key")
+    # Environment settings
+    ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development").lower()
+    IS_PRODUCTION: bool = ENVIRONMENT in ("production", "prod")
+
+    _raw_secret_key: str = os.getenv("SECRET_KEY", "").strip()
+    _WEAK_SECRET_PLACEHOLDERS = {"", "fallback_secret_key", "change_me", "your-secret-key", "secret"}
+    if IS_PRODUCTION and (_raw_secret_key.lower() in _WEAK_SECRET_PLACEHOLDERS or len(_raw_secret_key) < 32):
+        raise RuntimeError(
+            "FATAL: SECRET_KEY must be set to a random string of at least 32 characters in production."
+        )
+    SECRET_KEY: str = _raw_secret_key or "fallback_secret_key"
     ALGORITHM: str = os.getenv("ALGORITHM", "HS256")
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "480"))  # 8 hours
     _raw_db_url: str = os.getenv("DATABASE_URL", "sqlite:///./hrms.db")
@@ -20,9 +30,24 @@ class Settings:
         )
     )
 
-    # Environment settings
-    ENVIRONMENT: str = os.getenv("ENVIRONMENT", "development").lower()
-    IS_PRODUCTION: bool = ENVIRONMENT in ("production", "prod")
+    # CORS allowed origins (comma-separated in .env; never wildcard with credentials)
+    _raw_cors_origins: str = os.getenv("CORS_ORIGINS", "").strip()
+    _app_base_origin: str = os.getenv("APP_BASE_URL", "").strip().rstrip("/")
+    CORS_ORIGINS: list = (
+        [o.strip().rstrip("/") for o in _raw_cors_origins.split(",") if o.strip() and o.strip() != "*"]
+        if _raw_cors_origins
+        else (
+            [_app_base_origin]
+            if IS_PRODUCTION and _app_base_origin.startswith("https://")
+            else [
+                "http://localhost:8000",
+                "http://127.0.0.1:8000",
+                "http://localhost:8081",
+                "http://localhost:19006",
+                "http://localhost:3000",
+            ]
+        )
+    )
 
     # Session cookie settings
     COOKIE_NAME: str = "access_token"

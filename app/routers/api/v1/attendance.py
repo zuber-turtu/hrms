@@ -328,8 +328,6 @@ async def api_get_attendance_logs(
 
     # SQL Search Filter
     if q and q.strip():
-        if current_user.role in ["employee", "intern"]:
-            query = query.join(Employee, Attendance.employee_id == Employee.id)
         search_term = f"%{q.strip()}%"
         query = query.filter(
             (Employee.name.ilike(search_term))

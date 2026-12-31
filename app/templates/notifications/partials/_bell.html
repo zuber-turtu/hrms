@@ -76,14 +76,16 @@
                     <i data-lucide="bell-ring" class="w-4 h-4"></i>
                 </div>
                 <div class="min-w-0 flex-1">
-                    <p class="text-xs font-bold text-slate-900 truncate">{{ first_unread.title | e }}</p>
-                    <p class="text-[11px] text-slate-600 mt-0.5 line-clamp-2">{{ first_unread.message | e }}</p>
+                    <p class="notif-toast-title text-xs font-bold text-slate-900 truncate"></p>
+                    <p class="notif-toast-msg text-[11px] text-slate-600 mt-0.5 line-clamp-2"></p>
                     <form action="/notifications/{{ first_unread.id }}/read" method="POST" class="mt-2">
                         <button type="submit" class="text-[11px] font-bold text-teal-700 hover:text-teal-900 cursor-pointer">Open &rarr;</button>
                     </form>
                 </div>
-                <button type="button" onclick="this.closest('#hrmsNotifPopupToast').remove()" class="text-slate-400 hover:text-slate-700 p-1 cursor-pointer">&times;</button>
+                <button type="button" aria-label="Close notification" onclick="this.closest('#hrmsNotifPopupToast').remove()" class="text-slate-400 hover:text-slate-700 p-1 cursor-pointer">&times;</button>
             `;
+            toast.querySelector('.notif-toast-title').textContent = {{ first_unread.title | tojson }};
+            toast.querySelector('.notif-toast-msg').textContent = {{ first_unread.message | tojson }};
             document.body.appendChild(toast);
             if (window.lucide) lucide.createIcons();
             setTimeout(() => { const el = document.getElementById('hrmsNotifPopupToast'); if (el) el.remove(); }, 6000);

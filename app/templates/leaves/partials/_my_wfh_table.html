@@ -148,11 +148,12 @@
     </div>
 
     <!-- Server-Side Pagination Bar -->
+    <input type="hidden" id="my-wfh-tab-input" name="tab" value="my_wfh">
     {% if my_wfh_page %}
         {% set page_data = my_wfh_page %}
         {% set target_id = "#myWfhTableContainer" %}
         {% set url_path = "/leaves" %}
-        {% set include_inputs = "#wfh-search, #wfh-status-filter, #wfh-date-filter, #wfh-month-filter, #wfh-year-filter, input[name='tab']" %}
+        {% set include_inputs = "#wfh-search, #wfh-status-filter, #wfh-date-filter, #wfh-month-filter, #wfh-year-filter, #my-wfh-tab-input" %}
         {% set entity_label = "WFH requests" %}
         {% include "partials/_pagination.html" %}
     {% endif %}

@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Float, ForeignKey, Date, DateTime, Index
+from sqlalchemy import Column, Integer, String, Float, ForeignKey, Date, DateTime, Index, UniqueConstraint
 from sqlalchemy.orm import relationship
 from app.database import Base
 from app.utils.timezone import get_ist_today
@@ -44,6 +44,7 @@ class Payslip(Base):
     employee = relationship("Employee", back_populates="payslips")
 
     __table_args__ = (
+        UniqueConstraint("employee_id", "month", "year", name="uq_payslip_emp_month_year"),
         Index("idx_payslip_emp_month_year", "employee_id", "month", "year"),
         Index("idx_payslip_period", "month", "year"),
     )

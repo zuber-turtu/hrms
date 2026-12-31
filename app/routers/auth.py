@@ -99,6 +99,14 @@ async def login(
             context={"error": "Invalid email or password"},
         )
 
+    if not user.is_active:
+        return templates.TemplateResponse(
+            request=request,
+            name="auth/login.html",
+            context={"error": "Your account has been deactivated. Please contact HR or your administrator."},
+            status_code=status.HTTP_403_FORBIDDEN,
+        )
+
     login_rate_limiter.reset(request, identifier=clean_email)
 
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -113,6 +121,7 @@ async def login(
         httponly=True,
         samesite=settings.COOKIE_SAMESITE,
         secure=settings.COOKIE_SECURE,
+        path="/",
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         expires=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     )
@@ -122,7 +131,7 @@ async def login(
 @router.get("/logout")
 async def logout(request: Request):
     response = RedirectResponse(url="/login", status_code=status.HTTP_302_FOUND)
-    response.delete_cookie(settings.COOKIE_NAME)
+    response.delete_cookie(settings.COOKIE_NAME, path="/")
     return response
 
 
@@ -196,6 +205,7 @@ async def change_password(
         httponly=True,
         samesite=settings.COOKIE_SAMESITE,
         secure=settings.COOKIE_SECURE,
+        path="/",
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         expires=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
     )

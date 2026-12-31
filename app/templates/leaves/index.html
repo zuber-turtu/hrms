@@ -989,11 +989,12 @@
             </div>
 
             <!-- Half-Day Selector -->
-            <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-2">
+            <div id="leave_half_day_wrap" class="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-2">
                 <label class="flex items-center space-x-2.5 text-xs font-bold text-slate-800 cursor-pointer">
                     <input type="checkbox" name="is_half_day" id="is_half_day_cb" value="true" onchange="toggleHalfDayOptions()" class="rounded text-teal-600 focus:ring-teal-500 w-4 h-4">
                     <span>Half-Day Session (0.5 Day)</span>
                 </label>
+                <p id="leave_half_day_note" class="hidden text-[11px] text-slate-500 pl-6">Half-day is only available for single-day requests.</p>
 
                 <div id="half_day_session_container" class="hidden items-center space-x-4 text-xs text-slate-700 pl-6 pt-1">
                     <label class="flex items-center space-x-1.5 cursor-pointer font-medium">
@@ -1066,11 +1067,12 @@
             </div>
 
             <!-- Half-Day WFH Selector -->
-            <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-2">
+            <div id="wfh_half_day_wrap" class="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-2">
                 <label class="flex items-center space-x-2.5 text-xs font-bold text-slate-800 cursor-pointer">
                     <input type="checkbox" name="is_half_day" id="wfh_is_half_day_cb" value="true" onchange="toggleWfhHalfDayOptions()" class="rounded text-teal-600 focus:ring-teal-500 w-4 h-4">
                     <span>Half-Day Session (0.5 Day)</span>
                 </label>
+                <p id="wfh_half_day_note" class="hidden text-[11px] text-slate-500 pl-6">Half-day is only available for single-day requests.</p>
 
                 <div id="wfh_half_day_session_container" class="hidden items-center space-x-4 text-xs text-slate-700 pl-6 pt-1">
                     <label class="flex items-center space-x-1.5 cursor-pointer font-medium">
@@ -2230,12 +2232,44 @@
         if (typeof lucide !== 'undefined') lucide.createIcons();
     }
 
+    function syncHalfDayAvailability(startVal, endVal, cbId, sessionContainerId, wrapId, noteId) {
+        const cb = document.getElementById(cbId);
+        const container = document.getElementById(sessionContainerId);
+        const wrap = document.getElementById(wrapId);
+        const note = document.getElementById(noteId);
+        if (!cb) return false;
+        const isMultiDay = Boolean(startVal && endVal && endVal > startVal);
+        if (isMultiDay) {
+            cb.checked = false;
+            cb.disabled = true;
+            if (container) {
+                container.classList.add('hidden');
+                container.classList.remove('flex');
+            }
+            if (wrap) wrap.classList.add('opacity-60');
+            if (note) note.classList.remove('hidden');
+            return false;
+        }
+        cb.disabled = false;
+        if (wrap) wrap.classList.remove('opacity-60');
+        if (note) note.classList.add('hidden');
+        if (container) {
+            if (cb.checked) {
+                container.classList.remove('hidden');
+                container.classList.add('flex');
+            } else {
+                container.classList.add('hidden');
+                container.classList.remove('flex');
+            }
+        }
+        return Boolean(cb.checked);
+    }
+
     // Duration Auto-Calculator with Real-time Balance Checking
     function calculateDuration() {
         const input = document.getElementById('modal-leave-type-select');
         const s = document.getElementById('leave_start_date');
         const e = document.getElementById('leave_end_date');
-        const isHalfDay = document.getElementById('is_half_day_cb')?.checked;
         const banner = document.getElementById('leave-calc-banner');
         const text = document.getElementById('leave-calc-text');
         const submitBtn = document.getElementById('leave-submit-btn');
@@ -2247,6 +2281,9 @@
 
         if (s && s.value) {
             if (!e.value) e.value = s.value;
+            const isHalfDay = syncHalfDayAvailability(
+                s.value, e.value, 'is_half_day_cb', 'half_day_session_container', 'leave_half_day_wrap', 'leave_half_day_note'
+            );
             const d1 = new Date(s.value);
             const d2 = new Date(e.value);
             if (!isNaN(d1) && !isNaN(d2) && d2 >= d1) {
@@ -2379,14 +2416,16 @@
     function calculateWfhDuration() {
         const s = document.getElementById('wfh_start_date');
         const e = document.getElementById('wfh_end_date');
-        const isHalfDay = document.getElementById('wfh_is_half_day_cb')?.checked;
         const banner = document.getElementById('wfh-calc-banner');
         const text = document.getElementById('wfh-calc-text');
         const submitBtn = document.getElementById('wfh-submit-btn');
 
         if (!s || !e) return;
         if (s.value) {
-            if (!e.value || isHalfDay) e.value = s.value;
+            if (!e.value) e.value = s.value;
+            const isHalfDay = syncHalfDayAvailability(
+                s.value, e.value, 'wfh_is_half_day_cb', 'wfh_half_day_session_container', 'wfh_half_day_wrap', 'wfh_half_day_note'
+            );
             const d1 = new Date(s.value);
             const d2 = new Date(e.value);
             if (!isNaN(d1) && !isNaN(d2) && d2 >= d1) {
@@ -3420,32 +3459,33 @@
             const isWO = weekOffs.includes((jsDay + 6) % 7);
             insp.innerHTML = `<div class="flex items-center justify-between"><span class="text-xs font-bold text-slate-800">${lvCalSelectedIso}</span><span class="px-2 py-0.5 rounded text-[11px] font-bold ${isWO ? 'bg-teal-50 text-teal-800 border border-teal-200' : 'bg-slate-100 text-slate-700 border border-slate-200'}">${isWO ? 'Week Off' : 'Working Day — No Punch'}</span></div>`;
         } else {
+            const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
             const headerRight = selInfo.sessions
-                ? `<span class="text-xs font-bold text-teal-800">${selInfo.total_active} (${selInfo.work_mode.toUpperCase()})</span>`
+                ? `<span class="text-xs font-bold text-teal-800">${esc(selInfo.total_active)} (${esc((selInfo.work_mode || '').toUpperCase())})</span>`
                 : selInfo.tag === 'HOL'
                     ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold border text-indigo-700 bg-indigo-50 border-indigo-200">Public Holiday</span>`
                     : selInfo.tag === 'ABS'
                         ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold border text-rose-700 bg-rose-50 border-rose-200">Absent</span>`
                         : `<span class="px-2 py-0.5 rounded text-[11px] font-bold border ${statusColor(selInfo.leave_info?.status || selInfo.wfh_info?.status)}">${selInfo.tag === 'LV' ? 'Approved Leave' : selInfo.tag === 'WFH' ? 'Approved WFH' : selInfo.tag === 'PEND' ? 'Pending Request' : selInfo.tag === 'REJ' ? 'Rejected Request' : 'Lapsed Request'}</span>`;
             const holHtml = selInfo.holiday_info
-                ? `<p class="text-[11px] font-semibold text-indigo-700">Holiday: ${selInfo.holiday_info.name}</p>`
+                ? `<p class="text-[11px] font-semibold text-indigo-700">Holiday: ${esc(selInfo.holiday_info.name)}</p>`
                 : '';
             const lvHtml = selInfo.leave_info
-                ? `<p class="text-[11px] font-semibold ${selInfo.leave_info.status === 'rejected' ? 'text-rose-700' : selInfo.leave_info.status === 'pending' ? 'text-yellow-700' : selInfo.leave_info.status === 'lapsed' ? 'text-slate-600' : 'text-purple-700'}">${capStatus(selInfo.leave_info.status)} Leave: ${selInfo.leave_info.type}${selInfo.leave_info.reason ? ' — ' + selInfo.leave_info.reason : ''}</p>`
+                ? `<p class="text-[11px] font-semibold ${selInfo.leave_info.status === 'rejected' ? 'text-rose-700' : selInfo.leave_info.status === 'pending' ? 'text-yellow-700' : selInfo.leave_info.status === 'lapsed' ? 'text-slate-600' : 'text-purple-700'}">${esc(capStatus(selInfo.leave_info.status))} Leave: ${esc(selInfo.leave_info.type)}${selInfo.leave_info.reason ? ' — ' + esc(selInfo.leave_info.reason) : ''}</p>`
                 : '';
             const wfHtml = selInfo.wfh_info
-                ? `<p class="text-[11px] font-semibold ${selInfo.wfh_info.status === 'rejected' ? 'text-rose-700' : selInfo.wfh_info.status === 'pending' ? 'text-yellow-700' : selInfo.wfh_info.status === 'lapsed' ? 'text-slate-600' : 'text-sky-700'}">${capStatus(selInfo.wfh_info.status)} WFH${selInfo.wfh_info.reason ? ': ' + selInfo.wfh_info.reason : ''}</p>`
+                ? `<p class="text-[11px] font-semibold ${selInfo.wfh_info.status === 'rejected' ? 'text-rose-700' : selInfo.wfh_info.status === 'pending' ? 'text-yellow-700' : selInfo.wfh_info.status === 'lapsed' ? 'text-slate-600' : 'text-sky-700'}">${esc(capStatus(selInfo.wfh_info.status))} WFH${selInfo.wfh_info.reason ? ': ' + esc(selInfo.wfh_info.reason) : ''}</p>`
                 : '';
             insp.innerHTML = `<div class="space-y-1">
                 <div class="flex items-center justify-between">
-                    <span class="text-xs font-bold text-slate-900">${lvCalSelectedIso}</span>
+                    <span class="text-xs font-bold text-slate-900">${esc(lvCalSelectedIso)}</span>
                     ${headerRight}
                 </div>
-                ${selInfo.sessions ? `<p class="text-xs text-slate-600 font-mono">${selInfo.sessions}</p>` : ''}
+                ${selInfo.sessions ? `<p class="text-xs text-slate-600 font-mono">${esc(selInfo.sessions)}</p>` : ''}
                 ${holHtml}
                 ${lvHtml}
                 ${wfHtml}
-                ${selInfo.override_reason ? `<p class="text-[11px] text-amber-700 font-medium">Override: ${selInfo.override_reason}</p>` : ''}
+                ${selInfo.override_reason ? `<p class="text-[11px] text-amber-700 font-medium">Override: ${esc(selInfo.override_reason)}</p>` : ''}
             </div>`;
         }
     }

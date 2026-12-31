@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Query, UploadFile, File, BackgroundTasks, Request, Response
 from sqlalchemy.orm import Session
-from sqlalchemy import cast, String, or_
+from sqlalchemy import cast, String, or_, func
 from typing import List, Optional
 from io import BytesIO
 import openpyxl
@@ -212,11 +212,18 @@ async def api_create_employee(
     """
     Onboard a new employee with optional profile details and salary structure (Admin / HR Admin only).
     """
-    clean_email = payload.email.strip().lower()
+    clean_company = (payload.company_email or "").strip().lower() or None
+    clean_personal = (payload.personal_email or "").strip().lower() or None
+    clean_email = (payload.email or "").strip().lower() or clean_company or clean_personal
+    if not clean_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="At least one email address (company_email, personal_email, or email) is required.",
+        )
     target_role = (payload.role or "employee").strip().lower()
     assert_can_assign_role(current_user, target_role)
 
-    existing = db.query(Employee).filter(Employee.email == clean_email).first()
+    existing = db.query(Employee).filter(func.lower(Employee.email) == clean_email).first()
     if existing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -550,9 +557,26 @@ async def api_update_employee(
         db.add(employee.profile)
 
     if payload.profile:
-        profile_data = payload.profile.dict(exclude_unset=True)
+        profile_data = payload.profile.model_dump(exclude_unset=True)
+        allowed_self_profile_fields = {
+            "phone_number",
+            "gender",
+            "home_address",
+            "city",
+            "state",
+            "country",
+            "qualification",
+            "experience",
+            "aadhar_number",
+            "pan_number",
+            "uan_number",
+            "avatar_url",
+        }
         for k, v in profile_data.items():
-            setattr(employee.profile, k, v)
+            if k in allowed_self_profile_fields:
+                setattr(employee.profile, k, v)
+            elif k == "is_geofence_exempt" and can_manage and current_user.role in ["super_admin", "admin", "hr", "hr_admin"]:
+                employee.profile.is_geofence_exempt = bool(v)
 
     phone = payload.phone_number or payload.phone
     if phone is not None:
@@ -706,12 +730,12 @@ async def api_remove_employee_avatar(
             detail=f"Employee #{emp_id} not found."
         )
 
-    if current_user.id != emp_id and current_user.role not in ["super_admin", "admin", "hr", "hr_admin"]:
-        if current_user.role != "manager" or employee.department_id != current_user.department_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You do not have permission to modify this employee's avatar."
-            )
+    from app.utils.permissions import can_access_subordinate
+    if current_user.id != emp_id and not can_access_subordinate(current_user, employee):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to modify this employee's avatar."
+        )
 
     if employee.profile and (employee.profile.avatar_url or employee.profile.photo_file_id):
         storage = get_storage_provider()

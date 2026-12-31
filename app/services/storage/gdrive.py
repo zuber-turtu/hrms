@@ -63,6 +63,8 @@ class GoogleDriveStorageProvider(BaseStorageProvider):
         self._service = build("drive", "v3", credentials=creds, cache_discovery=False)
         return self._service
 
+    PRIVATE_FOLDERS = frozenset({"documents", "private", "kyc", "letter_templates"})
+
     def upload_file(
         self,
         file_bytes: bytes,
@@ -77,7 +79,9 @@ class GoogleDriveStorageProvider(BaseStorageProvider):
         if not ext:
             ext = ".jpg" if "jpeg" in content_type else ".png"
 
-        prefix = "doc" if folder == "documents" else "avatar"
+        norm_folder = (folder or "avatars").strip().lower()
+        is_private = norm_folder in self.PRIVATE_FOLDERS
+        prefix = "doc" if is_private else "avatar"
         unique_filename = f"{prefix}_{uuid.uuid4().hex[:10]}{ext}"
 
         file_metadata = {"name": unique_filename}
@@ -96,7 +100,11 @@ class GoogleDriveStorageProvider(BaseStorageProvider):
 
         file_id = created_file.get("id")
 
-        # Grant public read access so file can be embedded or viewed
+        if is_private:
+            # Never expose confidential KYC/HR documents with public "anyone" read ACL
+            return f"gdrive://{file_id}", file_id
+
+        # Grant public read access only for public assets (e.g., avatars)
         try:
             service.permissions().create(
                 fileId=file_id,
@@ -105,19 +113,21 @@ class GoogleDriveStorageProvider(BaseStorageProvider):
         except Exception:
             pass  # Permission might already be inherited from parent folder
 
-        # Google's direct CDN or download URL
-        if "pdf" in content_type or folder == "documents":
-            cdn_url = f"https://drive.google.com/uc?export=view&id={file_id}"
-        else:
-            cdn_url = f"https://lh3.googleusercontent.com/d/{file_id}"
+        cdn_url = f"https://lh3.googleusercontent.com/d/{file_id}"
         return cdn_url, file_id
+
+    def _normalize_file_id(self, file_identifier: str) -> str:
+        clean = str(file_identifier or "").strip()
+        if clean.startswith("gdrive://"):
+            return clean.replace("gdrive://", "", 1).strip()
+        return clean
 
     def delete_file(self, file_identifier: str) -> bool:
         if not file_identifier:
             return False
         try:
             service = self._get_service()
-            service.files().delete(fileId=file_identifier).execute()
+            service.files().delete(fileId=self._normalize_file_id(file_identifier)).execute()
             return True
         except Exception:
             return False
@@ -129,7 +139,7 @@ class GoogleDriveStorageProvider(BaseStorageProvider):
             service = self._get_service()
             from googleapiclient.http import MediaIoBaseDownload
             import io
-            request = service.files().get_media(fileId=file_identifier)
+            request = service.files().get_media(fileId=self._normalize_file_id(file_identifier))
             fh = io.BytesIO()
             downloader = MediaIoBaseDownload(fh, request)
             done = False
@@ -144,7 +154,9 @@ class GoogleDriveStorageProvider(BaseStorageProvider):
             return False
         try:
             service = self._get_service()
-            file_meta = service.files().get(fileId=file_identifier, fields="id,trashed").execute()
+            file_meta = service.files().get(
+                fileId=self._normalize_file_id(file_identifier), fields="id,trashed"
+            ).execute()
             return bool(file_meta and not file_meta.get("trashed", False))
         except Exception:
             return False

@@ -4,9 +4,9 @@ After=network.target postgresql.service
 Wants=network-online.target
 
 [Service]
-Type=notify
-User=ubuntu
-Group=ubuntu
+Type=simple
+User=hrms
+Group=hrms
 WorkingDirectory=/var/www/hrms
 EnvironmentFile=/var/www/hrms/.env
 Environment="PATH=/var/www/hrms/venv/bin"

@@ -146,7 +146,7 @@
                 hx-get="/attendance"
                 hx-trigger="keyup changed delay:450ms, search"
                 hx-target="#attendanceTableContainer"
-                hx-include="#statusFilter, #dateFilter, #monthFilter, #yearFilter, #scopeFilter, #roleFilter"
+                hx-include="#statusFilter, #dateFilter, #monthFilter, #yearFilter, #scopeFilter, #roleFilter, #departmentFilter"
                 hx-push-url="true"
                 hx-indicator="#att-search-spinner"
                 placeholder="Search employee, designation, notes..."
@@ -167,7 +167,7 @@
                     hx-get="/attendance"
                     hx-trigger="change"
                     hx-target="#attendanceTableContainer"
-                    hx-include="#attendanceSearch, #statusFilter, #monthFilter, #yearFilter, #scopeFilter, #roleFilter"
+                    hx-include="#attendanceSearch, #statusFilter, #monthFilter, #yearFilter, #scopeFilter, #roleFilter, #departmentFilter"
                     hx-push-url="true"
                     onchange="toggleDateClearBtn(this.value)"
                     class="py-0.5 px-2 text-xs bg-slate-50 border border-slate-200 rounded-lg text-slate-900 font-mono font-semibold focus:outline-none focus:border-teal-600 min-w-0 flex-1 sm:flex-initial">
@@ -614,7 +614,7 @@
         if (window.htmx) {
             htmx.ajax('GET', `/attendance?scope=${newScope}`, {
                 target: '#attendanceTableContainer',
-                include: '#attendanceSearch, #dateFilter, #monthFilter, #yearFilter, #statusFilter, #scopeFilter, #roleFilter',
+                include: '#attendanceSearch, #dateFilter, #monthFilter, #yearFilter, #statusFilter, #scopeFilter, #roleFilter, #departmentFilter',
                 pushUrl: true,
                 indicator: '#att-search-spinner'
             });
@@ -629,7 +629,8 @@
         const status = encodeURIComponent(document.getElementById('statusFilter')?.value || 'all');
         const scope = encodeURIComponent(document.getElementById('scopeFilter')?.value || 'team');
         const role = encodeURIComponent(document.getElementById('roleFilter')?.value || 'all');
-        window.location.href = `/attendance/export-excel?q=${q}&date=${date}&month=${month}&year=${year}&status=${status}&scope=${scope}&role=${role}`;
+        const departmentId = encodeURIComponent(document.getElementById('departmentFilter')?.value || '0');
+        window.location.href = `/attendance/export-excel?q=${q}&date=${date}&month=${month}&year=${year}&status=${status}&scope=${scope}&role=${role}&department_id=${departmentId}`;
     }
 
     // Refresh icons on HTMX partial swaps
@@ -913,36 +914,37 @@
             const isWO = weekOffs.includes((jsDay + 6) % 7);
             insp.innerHTML = `<div class="flex items-center justify-between"><span class="text-xs font-bold text-slate-800">${calSelectedIso}</span><span class="px-2 py-0.5 rounded text-[11px] font-bold ${isWO ? 'bg-teal-50 text-teal-800 border border-teal-200' : 'bg-slate-100 text-slate-700 border border-slate-200'}">${isWO ? 'Week Off' : 'Working Day — No Punch'}</span></div>`;
         } else {
+            const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
             const headerRight = selInfo.sessions
-                ? `<span class="text-xs font-bold text-teal-800">${selInfo.total_active} (${selInfo.work_mode.toUpperCase()})</span>`
+                ? `<span class="text-xs font-bold text-teal-800">${esc(selInfo.total_active)} (${esc((selInfo.work_mode || '').toUpperCase())})</span>`
                 : selInfo.tag === 'HOL'
                     ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold border text-red-700 bg-red-50 border-red-200">Public Holiday</span>`
                     : selInfo.tag === 'ABS'
                         ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold border text-rose-700 bg-rose-50 border-rose-200">Absent</span>`
                         : `<span class="px-2 py-0.5 rounded text-[11px] font-bold border ${statusColor(selInfo.leave_info?.status || selInfo.wfh_info?.status)}">${selInfo.tag === 'LV' ? 'Approved Leave' : selInfo.tag === 'P-WFH' ? 'Present (WFH)' : selInfo.tag === 'WFH' ? 'Approved WFH' : selInfo.tag === 'PEND' ? 'Pending Request' : selInfo.tag === 'REJ' ? 'Rejected Request' : 'Lapsed Request'}</span>`;
             const holHtml = selInfo.holiday_info
-                ? `<p class="text-[11px] font-bold text-red-700">${selInfo.sessions ? 'Worked on Holiday: ' : 'Holiday: '}${selInfo.holiday_info.name}</p>`
+                ? `<p class="text-[11px] font-bold text-red-700">${selInfo.sessions ? 'Worked on Holiday: ' : 'Holiday: '}${esc(selInfo.holiday_info.name)}</p>`
                 : '';
             const woHtml = (selInfo.sessions && selInfo.is_week_off && !selInfo.holiday_info)
                 ? `<p class="text-[11px] font-semibold text-teal-700">Worked on Week-Off</p>`
                 : '';
             const lvHtml = selInfo.leave_info
-                ? `<p class="text-[11px] font-semibold ${selInfo.leave_info.status === 'rejected' ? 'text-rose-700' : selInfo.leave_info.status === 'pending' ? 'text-yellow-700' : selInfo.leave_info.status === 'lapsed' ? 'text-slate-600' : 'text-purple-700'}">${capStatus(selInfo.leave_info.status)} Leave: ${selInfo.leave_info.type}${selInfo.leave_info.reason ? ' — ' + selInfo.leave_info.reason : ''}</p>`
+                ? `<p class="text-[11px] font-semibold ${selInfo.leave_info.status === 'rejected' ? 'text-rose-700' : selInfo.leave_info.status === 'pending' ? 'text-yellow-700' : selInfo.leave_info.status === 'lapsed' ? 'text-slate-600' : 'text-purple-700'}">${esc(capStatus(selInfo.leave_info.status))} Leave: ${esc(selInfo.leave_info.type)}${selInfo.leave_info.reason ? ' — ' + esc(selInfo.leave_info.reason) : ''}</p>`
                 : '';
             const wfHtml = selInfo.wfh_info
-                ? `<p class="text-[11px] font-semibold ${selInfo.wfh_info.status === 'rejected' ? 'text-rose-700' : selInfo.wfh_info.status === 'pending' ? 'text-yellow-700' : selInfo.wfh_info.status === 'lapsed' ? 'text-slate-600' : 'text-sky-700'}">${capStatus(selInfo.wfh_info.status)} WFH${selInfo.wfh_info.reason ? ': ' + selInfo.wfh_info.reason : ''}</p>`
+                ? `<p class="text-[11px] font-semibold ${selInfo.wfh_info.status === 'rejected' ? 'text-rose-700' : selInfo.wfh_info.status === 'pending' ? 'text-yellow-700' : selInfo.wfh_info.status === 'lapsed' ? 'text-slate-600' : 'text-sky-700'}">${esc(capStatus(selInfo.wfh_info.status))} WFH${selInfo.wfh_info.reason ? ': ' + esc(selInfo.wfh_info.reason) : ''}</p>`
                 : '';
             insp.innerHTML = `<div class="space-y-1">
                 <div class="flex items-center justify-between">
-                    <span class="text-xs font-bold text-slate-900">${calSelectedIso}</span>
+                    <span class="text-xs font-bold text-slate-900">${esc(calSelectedIso)}</span>
                     ${headerRight}
                 </div>
-                ${selInfo.sessions ? `<p class="text-xs text-slate-600 font-mono">${selInfo.sessions}</p>` : ''}
+                ${selInfo.sessions ? `<p class="text-xs text-slate-600 font-mono">${esc(selInfo.sessions)}</p>` : ''}
                 ${holHtml}
                 ${woHtml}
                 ${lvHtml}
                 ${wfHtml}
-                ${selInfo.override_reason ? `<p class="text-[11px] text-amber-700 font-medium">Override: ${selInfo.override_reason}</p>` : ''}
+                ${selInfo.override_reason ? `<p class="text-[11px] text-amber-700 font-medium">Override: ${esc(selInfo.override_reason)}</p>` : ''}
             </div>`;
         }
     }

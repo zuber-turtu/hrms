@@ -11,7 +11,8 @@ from app.models.payroll import Payslip
 from app.models.company import Company
 from app.models.audit import AuditLog
 from app.dependencies import require_auth, RoleChecker
-from app.utils.permissions import assert_can_manage_employee, can_manage_employee
+from app.utils.permissions import assert_can_manage_employee, can_manage_employee, apply_subordinate_scope_filter
+from app.utils.timezone import get_ist_now
 from app.services.notification_service import notify_payslip_published
 from app.services.payroll_calculator import (
     generate_draft_payslip,
@@ -19,6 +20,7 @@ from app.services.payroll_calculator import (
     bulk_update_payslip_status,
     bulk_delete_draft_payslips,
     bulk_generate_payslips_zip,
+    freeze_payslip_bank_snapshot,
 )
 from app.services.pdf_generator import generate_payslip_pdf
 from app.services.formatters import get_payslip_pdf_filename
@@ -272,10 +274,25 @@ async def create_draft_payslip(
             detail="Failed to compute draft payslip data"
         )
 
+    from sqlalchemy.exc import IntegrityError
     payslip = Payslip(**draft_data)
     db.add(payslip)
-    db.commit()
-    db.refresh(payslip)
+    try:
+        db.commit()
+        db.refresh(payslip)
+    except IntegrityError:
+        db.rollback()
+        existing = db.query(Payslip).filter(
+            Payslip.employee_id == req.employee_id,
+            Payslip.month == req.month,
+            Payslip.year == req.year,
+        ).first()
+        if existing:
+            return _format_payslip_out(existing)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"A payslip already exists for {req.month}/{req.year}.",
+        )
 
     # Audit log
     audit = AuditLog(
@@ -325,6 +342,8 @@ async def batch_update_status(
             actor=current_user,
         )
         return res
+    except PermissionError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
@@ -335,12 +354,15 @@ async def batch_delete_drafts(
     db: Session = Depends(get_db),
     current_user: Employee = Depends(allow_hr_admin),
 ):
-    res = bulk_delete_draft_payslips(
-        db=db,
-        payslip_ids=req.payslip_ids,
-        actor=current_user,
-    )
-    return res
+    try:
+        res = bulk_delete_draft_payslips(
+            db=db,
+            payslip_ids=req.payslip_ids,
+            actor=current_user,
+        )
+        return res
+    except PermissionError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
 
 
 @router.get("/bulk-export-zip")
@@ -352,13 +374,20 @@ async def batch_export_zip(
 ):
     id_list = [int(x.strip()) for x in ids.split(",") if x.strip().isdigit()] if ids else []
     if not id_list:
-        all_payslips = db.query(Payslip.id).all()
-        id_list = [p[0] for p in all_payslips]
+        scope_q = db.query(Payslip.id).join(Employee, Payslip.employee_id == Employee.id)
+        if current_user.role in ["hr", "hr_admin"]:
+            scope_q = apply_subordinate_scope_filter(scope_q, current_user, Employee)
+        elif current_user.role != "super_admin":
+            scope_q = scope_q.filter(Employee.role != "super_admin")
+        id_list = [p[0] for p in scope_q.all()]
 
     if not id_list:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No payslips available to export")
 
-    zip_stream = bulk_generate_payslips_zip(db, id_list)
+    try:
+        zip_stream = bulk_generate_payslips_zip(db, id_list, actor=current_user)
+    except PermissionError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     timestamp = datetime.date.today().strftime("%Y%m%d")
     headers = {
         "Content-Disposition": f'attachment; filename="payslips_batch_{timestamp}.zip"'
@@ -447,7 +476,19 @@ async def update_payslip(
     if payload.other_deductions is not None:
         payslip.other_deductions = payload.other_deductions
     if payload.status is not None:
-        payslip.status = payload.status
+        clean_status = payload.status.strip().lower()
+        if clean_status not in ("draft", "finalized", "paid"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid status. Allowed values: draft, finalized, paid.",
+            )
+        payslip.status = clean_status
+        if clean_status in ("finalized", "paid"):
+            freeze_payslip_bank_snapshot(payslip)
+        elif clean_status == "draft":
+            payslip.bank_name = None
+            payslip.account_number = None
+            payslip.ifsc_code = None
 
     payslip.net_salary = round(
         ((payslip.basic or 0.0) + (payslip.hra or 0.0) + (payslip.allowances or 0.0) + (payslip.bonus or 0.0))
@@ -577,6 +618,7 @@ async def api_send_payslip_email(
             detail=f"Error sending payslip email: {str(e)}"
         )
 
+    payslip.emailed_at = get_ist_now()
     audit = AuditLog(
         actor_id=current_user.id,
         actor_email=current_user.email,

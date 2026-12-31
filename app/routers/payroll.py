@@ -12,7 +12,7 @@ from app.models.company import Company
 from app.models.audit import AuditLog
 from app.utils.timezone import get_ist_today
 from app.dependencies import require_auth, RoleChecker
-from app.utils.permissions import can_manage_employee
+from app.utils.permissions import can_manage_employee, can_access_subordinate, apply_subordinate_scope_filter
 
 from app.services.payroll_calculator import (
     generate_draft_payslip,
@@ -225,11 +225,22 @@ async def generate_draft(
 
     draft_data = generate_draft_payslip(db, employee_id, month, year)
     if draft_data:
+        from sqlalchemy.exc import IntegrityError
         payslip = Payslip(**draft_data)
         db.add(payslip)
-        db.commit()
-        db.refresh(payslip)
-        return flash_redirect(url=f"/payroll/{payslip.id}/edit", message=f"Draft payslip for {target_emp.name} generated successfully.", category="success")
+        try:
+            db.commit()
+            db.refresh(payslip)
+            return flash_redirect(url=f"/payroll/{payslip.id}/edit", message=f"Draft payslip for {target_emp.name} generated successfully.", category="success")
+        except IntegrityError:
+            db.rollback()
+            existing = db.query(Payslip).filter(
+                Payslip.employee_id == employee_id,
+                Payslip.month == month,
+                Payslip.year == year,
+            ).first()
+            target_url = f"/payroll/{existing.id}/edit" if existing else "/payroll"
+            return flash_redirect(url=target_url, message=f"A payslip for {target_emp.name} already exists for {month}/{year}.", category="info")
 
     return flash_redirect(url="/payroll", message=f"Could not compute draft payslip for {target_emp.name}.", category="error")
 
@@ -279,7 +290,10 @@ async def bulk_status_action(
     if action not in ["draft", "finalized", "paid"]:
         return flash_redirect(url="/payroll", message="Invalid status selected", category="error")
 
-    res = bulk_update_payslip_status(db, id_list, action, actor=current_user)
+    try:
+        res = bulk_update_payslip_status(db, id_list, action, actor=current_user)
+    except PermissionError as e:
+        return flash_redirect(url="/payroll", message=str(e), category="error")
     msg = f"Successfully updated {res['updated_count']} payslip(s) to '{action.title()}' status."
     return flash_redirect(url="/payroll", message=msg, category="success")
 
@@ -295,7 +309,10 @@ async def bulk_delete_action(
     if not id_list:
         return flash_redirect(url="/payroll", message="No payslips selected", category="error")
 
-    res = bulk_delete_draft_payslips(db, id_list, actor=current_user)
+    try:
+        res = bulk_delete_draft_payslips(db, id_list, actor=current_user)
+    except PermissionError as e:
+        return flash_redirect(url="/payroll", message=str(e), category="error")
     msg = f"Deleted {res['deleted_count']} draft payslip(s)."
     if res["skipped_locked_count"] > 0:
         msg += f" (Protected {res['skipped_locked_count']} finalized/paid records from deletion)"
@@ -377,8 +394,13 @@ async def bulk_send_email_action(
     failed_count = 0
     draft_skipped = 0
     no_email_skipped = 0
+    scope_skipped = 0
 
     for p in payslips:
+        if not can_access_subordinate(current_user, p.employee):
+            scope_skipped += 1
+            continue
+
         if p.status not in ["finalized", "paid"]:
             draft_skipped += 1
             continue
@@ -416,6 +438,8 @@ async def bulk_send_email_action(
         parts.append(f"(Protected {draft_skipped} unfinalized draft(s) from email dispatch)")
     if no_email_skipped > 0:
         parts.append(f"(Skipped {no_email_skipped} employee(s) without email addresses)")
+    if scope_skipped > 0:
+        parts.append(f"(Skipped {scope_skipped} record(s) outside your access scope)")
 
     category = "success" if sent_count > 0 else ("error" if failed_count > 0 else "info")
     return flash_redirect(url="/payroll", message=" ".join(parts), category=category)
@@ -435,6 +459,10 @@ async def department_send_email_action(
     """Dispatches payslip emails across a department or entire workforce for a selected month/year."""
     query = db.query(Payslip).join(Employee, Payslip.employee_id == Employee.id)
     query = query.filter(Payslip.month == month, Payslip.year == year)
+    if current_user.role in ["hr", "hr_admin"]:
+        query = apply_subordinate_scope_filter(query, current_user, Employee)
+    elif current_user.role != "super_admin":
+        query = query.filter(Employee.role != "super_admin")
 
     # Strictly protect drafts - only finalized or paid
     if status_filter == "finalized":
@@ -522,13 +550,20 @@ async def bulk_export_zip(
     raw_ids = payslip_ids or ids or ""
     id_list = [int(x.strip()) for x in raw_ids.split(",") if x.strip().isdigit()]
     if not id_list:
-        all_payslips = db.query(Payslip.id).all()
-        id_list = [p[0] for p in all_payslips]
+        scope_q = db.query(Payslip.id).join(Employee, Payslip.employee_id == Employee.id)
+        if current_user.role in ["hr", "hr_admin"]:
+            scope_q = apply_subordinate_scope_filter(scope_q, current_user, Employee)
+        elif current_user.role != "super_admin":
+            scope_q = scope_q.filter(Employee.role != "super_admin")
+        id_list = [p[0] for p in scope_q.all()]
 
     if not id_list:
         return flash_redirect(url="/payroll", message="No payslips available to export", category="error")
 
-    zip_stream = bulk_generate_payslips_zip(db, id_list)
+    try:
+        zip_stream = bulk_generate_payslips_zip(db, id_list, actor=current_user)
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
     timestamp = datetime.date.today().strftime("%Y%m%d")
     headers = {
         "Content-Disposition": f'attachment; filename="payslips_batch_{timestamp}.zip"'
@@ -555,6 +590,10 @@ async def export_payroll_spreadsheet(
     """Exports payroll and banking register to styled Excel sheet matching active filters."""
     from sqlalchemy import or_, cast, String
     query = db.query(Payslip).join(Employee, Payslip.employee_id == Employee.id)
+    if current_user.role in ["hr", "hr_admin"]:
+        query = apply_subordinate_scope_filter(query, current_user, Employee)
+    elif current_user.role != "super_admin":
+        query = query.filter(Employee.role != "super_admin")
 
     if ids and ids.strip():
         id_list = [int(x.strip()) for x in ids.split(",") if x.strip().isdigit()]
@@ -657,11 +696,14 @@ async def update_payslip(
         payslip.pf = pf
         payslip.tax = tax
         payslip.other_deductions = other_deductions
-        payslip.net_salary = (basic + hra + allowances + bonus) - (pf + tax + other_deductions)
-        payslip.status = status
-        if status in ["finalized", "paid"]:
+        clean_status = (status or "").strip().lower()
+        if clean_status not in ["draft", "finalized", "paid"]:
+            return flash_redirect(url=f"/payroll/{payslip.id}/edit", message="Invalid status. Allowed: draft, finalized, paid.", category="error")
+        payslip.net_salary = round((basic + hra + allowances + bonus) - (pf + tax + other_deductions), 2)
+        payslip.status = clean_status
+        if clean_status in ["finalized", "paid"]:
             freeze_payslip_bank_snapshot(payslip)
-        elif status == "draft":
+        elif clean_status == "draft":
             payslip.bank_name = None
             payslip.account_number = None
             payslip.ifsc_code = None

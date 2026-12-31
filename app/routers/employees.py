@@ -847,9 +847,9 @@ async def remove_employee_avatar(
     if not employee:
         raise HTTPException(status_code=404, detail="Employee not found")
 
-    if current_user.id != emp_id and current_user.role not in ["super_admin", "admin", "hr", "hr_admin"]:
-        if current_user.role != "manager" or employee.department_id != current_user.department_id:
-            raise HTTPException(status_code=403, detail="Permission denied")
+    from app.utils.permissions import can_access_subordinate
+    if current_user.id != emp_id and not can_access_subordinate(current_user, employee):
+        raise HTTPException(status_code=403, detail="Permission denied")
 
     if employee.profile and (employee.profile.avatar_url or employee.profile.photo_file_id):
         storage = get_storage_provider()
@@ -1445,6 +1445,7 @@ async def edit_employee(
                 status_code=302
             )
 
+    old_email = employee.email
     canonical_email = clean_company if clean_company else clean_personal
     employee.name = name.strip()
     employee.personal_email = clean_personal
@@ -1680,10 +1681,10 @@ async def edit_employee(
     db.commit()
 
     response = RedirectResponse(url=f"/employees/{emp_id}/view", status_code=302)
-    if current_user.id == emp_id and email != current_user.email:
+    if current_user.id == emp_id and canonical_email and canonical_email != old_email:
         access_token_expires = datetime.timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
         new_token = create_access_token(
-            data={"sub": employee.email}, expires_delta=access_token_expires
+            data={"sub": employee.email, "ver": employee.token_version or 1}, expires_delta=access_token_expires
         )
         response.set_cookie(
             key=settings.COOKIE_NAME,
@@ -1691,6 +1692,7 @@ async def edit_employee(
             httponly=True,
             samesite=settings.COOKIE_SAMESITE,
             secure=settings.COOKIE_SECURE,
+            path="/",
             max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
             expires=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         )
@@ -1735,83 +1737,153 @@ async def import_employees(
     seen_emails_in_batch = set()
     
     rows = list(sheet.iter_rows(values_only=True))
+
+    def _cell(r, idx):
+        return clean_str(r[idx]) if idx is not None and idx < len(r) else ""
+
     if len(rows) > 1:
-        # Skip header row
-        for row in rows[1:]:
-            email = clean_str(row[2]).strip().lower()
-            if not email:
+        # Locate header row (Row 3 in official sample template, Row 1 in plain exports)
+        header_idx = 0
+        for r_i, candidate in enumerate(rows[:5]):
+            joined = " ".join(str(c or "").lower() for c in candidate)
+            if "email" in joined and ("name" in joined or "employee" in joined):
+                header_idx = r_i
+                break
+
+        headers_norm = [str(c or "").strip().lower() for c in rows[header_idx]]
+        def _col(*needles):
+            for idx, h in enumerate(headers_norm):
+                if any(n in h for n in needles):
+                    return idx
+            return None
+
+        c_name = _col("full name", "name")
+        c_email = _col("email")
+        c_phone = _col("phone", "mobile")
+        c_dept = _col("department")
+        c_desig = _col("designation", "title")
+        c_role = _col("role")
+        c_addr = _col("address")
+        c_city = _col("city")
+        c_state = _col("state")
+        c_country = _col("country")
+        c_gender = _col("gender")
+        c_qual = _col("qualification")
+        c_exp = _col("experience")
+        c_em_phone = _col("emergency phone", "emergency contact number")
+        c_em_name = _col("emergency name", "emergency contact name")
+        c_em_rel = _col("emergency relation", "relationship")
+        c_aadhar = _col("aadhar", "aadhaar")
+        c_pan = _col("pan")
+        c_bank = _col("bank name")
+        c_acct = _col("account")
+        c_ifsc = _col("ifsc")
+        c_uan = _col("uan")
+
+        # Fallback only if header row wasn't recognized and row looks like legacy 19-col format
+        is_header_mapped = c_email is not None
+        if not is_header_mapped:
+            c_name, c_email, c_phone = 1, 2, 3
+
+        for row in rows[header_idx + 1:]:
+            email = _cell(row, c_email).strip().lower()
+            if not email or "@" not in email:
                 continue
-            
+
             # Check 1: Duplicate inside the uploaded Excel sheet itself
             if email in seen_emails_in_batch:
                 skipped_count += 1
                 continue
             seen_emails_in_batch.add(email)
-                
-            # Check 2: Duplicate in Database (Employee already exists by email)
-            existing = db.query(Employee).filter(func.lower(Employee.email) == email).first()
+
+            # Check 2: Duplicate in Database across email/personal_email/company_email
+            existing = db.query(Employee).filter(
+                or_(
+                    func.lower(Employee.email) == email,
+                    func.lower(Employee.personal_email) == email,
+                    func.lower(Employee.company_email) == email,
+                )
+            ).first()
             if existing:
                 skipped_count += 1
                 continue
-                
-            full_name = clean_str(row[1])
+
+            full_name = _cell(row, c_name)
             name = full_name if full_name else "Employee"
-            
-            phone = clean_str(row[3])
-            password_plain = phone if phone else "Password@123"
-            hashed_pw = get_password_hash(password_plain)
-            
+            phone = _cell(row, c_phone)
+
+            # Validate role safely against caller's privilege rank
+            raw_role = _cell(row, c_role).strip().lower() or "employee"
+            safe_role = raw_role if raw_role in ROLE_HIERARCHY else "employee"
+            if not can_assign_role(current_user, safe_role):
+                safe_role = "employee"
+
+            resolved_dept_id, resolved_desig_id = resolve_dept_and_desig(
+                db, None, None, _cell(row, c_dept) or None, _cell(row, c_desig) or None
+            )
+
+            # Secure random temporary password (staff use Welcome Email / Forgot Password / Admin Reset)
+            hashed_pw = get_password_hash(secrets.token_urlsafe(16))
+
             emp = Employee(
                 email=email,
+                personal_email=email,
                 hashed_password=hashed_pw,
                 name=name,
-                role="employee",
+                role=safe_role,
+                department_id=resolved_dept_id,
+                designation_id=resolved_desig_id,
             )
             db.add(emp)
             db.flush()
 
             profile = EmployeeProfile(
                 employee_id=emp.id,
-                phone_number=phone,
-                home_address=clean_str(row[4]),
-                city=clean_str(row[5]),
-                state=clean_str(row[6]),
-                country=clean_str(row[7]),
-                gender=clean_str(row[8]),
-                qualification=clean_str(row[9]),
-                experience=clean_str(row[10]),
-                aadhar_number=clean_str(row[14]),
-                pan_number=clean_str(row[15]),
-                uan_number=clean_str(row[19]) if len(row) > 19 else None,
+                phone_number=phone or None,
+                home_address=_cell(row, c_addr) or None,
+                city=_cell(row, c_city) or None,
+                state=_cell(row, c_state) or None,
+                country=_cell(row, c_country) or "India",
+                gender=_cell(row, c_gender) or None,
+                qualification=_cell(row, c_qual) or None,
+                experience=_cell(row, c_exp) or None,
+                aadhar_number=_cell(row, c_aadhar) or None,
+                pan_number=_cell(row, c_pan) or None,
+                uan_number=_cell(row, c_uan) or None,
             )
             db.add(profile)
 
-            bank = EmployeeBankAccount(
-                employee_id=emp.id,
-                bank_name=clean_str(row[16]),
-                account_number=clean_str(row[17]),
-                ifsc_code=clean_str(row[18]),
-            )
-            db.add(bank)
+            bank_n = _cell(row, c_bank)
+            acct_n = _cell(row, c_acct)
+            ifsc_c = _cell(row, c_ifsc)
+            if bank_n or acct_n or ifsc_c:
+                db.add(EmployeeBankAccount(
+                    employee_id=emp.id,
+                    bank_name=bank_n or None,
+                    account_number=acct_n or None,
+                    ifsc_code=ifsc_c or None,
+                ))
 
-            contact = EmployeeEmergencyContact(
-                employee_id=emp.id,
-                contact_name=clean_str(row[12]),
-                relationship=clean_str(row[13]),
-                phone_number=clean_str(row[11]),
-                is_primary=True,
-            )
-            db.add(contact)
+            em_n = _cell(row, c_em_name)
+            em_r = _cell(row, c_em_rel)
+            em_p = _cell(row, c_em_phone)
+            if em_n or em_r or em_p:
+                db.add(EmployeeEmergencyContact(
+                    employee_id=emp.id,
+                    contact_name=em_n or None,
+                    relationship=em_r or None,
+                    phone_number=em_p or None,
+                    is_primary=True,
+                ))
 
-            salary = SalaryStructure(
+            db.add(SalaryStructure(
                 employee_id=emp.id,
                 base_salary=0.0,
                 hra=0.0,
                 custom_allowances=0.0,
                 pf_deduction=0.0,
                 tax_deduction=0.0,
-            )
-            db.add(salary)
+            ))
 
             imported_count += 1
             

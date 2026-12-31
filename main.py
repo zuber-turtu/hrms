@@ -233,6 +233,37 @@ def ensure_schema_columns(db_engine):
             except Exception as bf_err:
                 print(f"[Schema Backfill Warning] attendance expected hours: {bf_err}")
 
+        # 4. Ensure unique payslip per (employee_id, month, year) on existing databases
+        if "payslips" in tables:
+            try:
+                existing_indexes = {idx.get("name") for idx in inspector.get_indexes("payslips")}
+                existing_uqs = {uq.get("name") for uq in inspector.get_unique_constraints("payslips")}
+                if "uq_payslip_emp_month_year" not in existing_indexes and "uq_payslip_emp_month_year" not in existing_uqs:
+                    with db_engine.begin() as conn:
+                        dup_row = conn.execute(
+                            text(
+                                "SELECT employee_id, month, year, COUNT(*) AS cnt "
+                                "FROM payslips GROUP BY employee_id, month, year "
+                                "HAVING COUNT(*) > 1 LIMIT 1"
+                            )
+                        ).first()
+                        if dup_row:
+                            print(
+                                f"[Schema Constraint Warning] Duplicate payslips detected "
+                                f"(employee_id={dup_row[0]}, {dup_row[1]}/{dup_row[2]}, count={dup_row[3]}). "
+                                "Clean duplicates to enable uq_payslip_emp_month_year."
+                            )
+                        else:
+                            conn.execute(
+                                text(
+                                    "CREATE UNIQUE INDEX uq_payslip_emp_month_year "
+                                    "ON payslips (employee_id, month, year)"
+                                )
+                            )
+                            print("[Schema Migration] Created unique index uq_payslip_emp_month_year on payslips")
+            except Exception as uq_err:
+                print(f"[Schema Constraint Warning] uq_payslip_emp_month_year: {uq_err}")
+
     except Exception as e:
         print(f"[Schema Migration Warning] {e}")
 
@@ -475,12 +506,12 @@ app = FastAPI(
     openapi_url=None,
 )
 
-# Enable CORS for SPA (React / Next.js / Vue) and Mobile (Flutter / React Native)
+# Enable CORS for configured web/SPA origins (never combine wildcard '*' with credentials)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
     expose_headers=[
         "X-Total-Count",
@@ -491,6 +522,7 @@ app.add_middleware(
         "X-Draft-Count",
         "X-Finalized-Count",
         "X-Paid-Count",
+        "X-Unread-Count",
     ],
 )
 

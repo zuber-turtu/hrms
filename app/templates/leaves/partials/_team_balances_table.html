@@ -135,11 +135,12 @@
     </div>
 
     <!-- Server-Side Pagination Bar -->
+    <input type="hidden" id="team-balances-tab-input" name="tab" value="team_balances">
     {% if team_balances_page %}
         {% set page_data = team_balances_page %}
         {% set target_id = "#teamBalancesTableContainer" %}
         {% set url_path = "/leaves" %}
-        {% set include_inputs = "#team-balance-search, #teamBalancesDeptFilter, #teamBalancesRoleFilter, input[name='tab']" %}
+        {% set include_inputs = "#team-balance-search, #teamBalancesDeptFilter, #teamBalancesRoleFilter, #team-balances-tab-input" %}
         {% set entity_label = "team balances" %}
         {% include "partials/_pagination.html" %}
     {% endif %}

@@ -14,6 +14,8 @@ class SupabaseStorageProvider(BaseStorageProvider):
     Integrates directly with your Supabase project (e.g. gphyjvlcqbfdhxfynqil).
     """
 
+    PRIVATE_FOLDERS = frozenset({"documents", "private", "kyc", "letter_templates"})
+
     def __init__(
         self,
         supabase_url: Optional[str] = None,
@@ -21,8 +23,11 @@ class SupabaseStorageProvider(BaseStorageProvider):
         bucket_avatars: Optional[str] = None,
         bucket_docs: Optional[str] = None,
     ):
+        from app.config import settings
+
         self.supabase_url = (
             supabase_url
+            or getattr(settings, "SUPABASE_URL", "")
             or os.getenv("SUPABASE_URL", "")
         ).rstrip("/")
         
@@ -41,11 +46,34 @@ class SupabaseStorageProvider(BaseStorageProvider):
 
         self.service_key = (
             service_key
-            or os.getenv("SUPABASE_SERVICE_KEY")
+            or os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+            or os.getenv("SUPABASE_SERVICE_KEY", "").strip()
+            or getattr(settings, "SUPABASE_KEY", "")
             or os.getenv("SUPABASE_KEY", "")
         )
-        self.bucket_avatars = bucket_avatars or os.getenv("SUPABASE_BUCKET_AVATARS", "hrms-avatars")
-        self.bucket_docs = bucket_docs or os.getenv("SUPABASE_BUCKET_DOCS", "hrms-documents")
+        env_bucket_avatars = os.getenv("SUPABASE_BUCKET_AVATARS", "").strip()
+        env_bucket_docs = os.getenv("SUPABASE_BUCKET_DOCS", "").strip()
+        cfg_bucket_name = getattr(settings, "SUPABASE_BUCKET_NAME", "").strip()
+        env_bucket_name = os.getenv("SUPABASE_BUCKET_NAME", "").strip() or (
+            cfg_bucket_name if cfg_bucket_name and cfg_bucket_name != "hrms-storage" else ""
+        )
+        self.bucket_avatars = bucket_avatars or env_bucket_avatars or env_bucket_name or "hrms-avatars"
+        self.bucket_docs = bucket_docs or env_bucket_docs or env_bucket_name or "hrms-documents"
+
+    def _strip_identifier(self, file_identifier: str, default_bucket: str) -> Tuple[str, str]:
+        clean_id = str(file_identifier or "").strip()
+        if clean_id.startswith("supabase://"):
+            clean_id = clean_id.replace("supabase://", "", 1)
+        elif "storage/v1/object/" in clean_id:
+            clean_id = (
+                clean_id.split("storage/v1/object/", 1)[-1]
+                .replace("public/", "", 1)
+                .replace("authenticated/", "", 1)
+            )
+        parts = clean_id.split("/", 1)
+        bucket = parts[0] if len(parts) > 1 else default_bucket
+        path = parts[1] if len(parts) > 1 else clean_id
+        return bucket, path
 
     def _get_headers(self, content_type: str = "application/octet-stream"):
         return {
@@ -82,13 +110,15 @@ class SupabaseStorageProvider(BaseStorageProvider):
         if not self.supabase_url or not self.service_key:
             raise ValueError("Supabase URL and Service Key must be configured.")
 
-        bucket = self.bucket_avatars if folder == "avatars" else self.bucket_docs
+        norm_folder = (folder or "avatars").strip().lower()
+        is_private = norm_folder in self.PRIVATE_FOLDERS
+        bucket = self.bucket_docs if is_private else self.bucket_avatars
         ext = os.path.splitext(filename)[1].lower()
         if not ext:
             ext = ".jpg" if "jpeg" in content_type else ".png"
 
         unique_filename = f"{uuid.uuid4().hex[:12]}{ext}"
-        storage_path = f"{folder or 'misc'}/{unique_filename}"
+        storage_path = f"{norm_folder or 'misc'}/{unique_filename}"
 
         upload_url = f"{self.supabase_url}/storage/v1/object/{bucket}/{storage_path}"
         headers = self._get_headers(content_type)
@@ -98,12 +128,15 @@ class SupabaseStorageProvider(BaseStorageProvider):
             res = client.post(upload_url, headers=headers, content=file_bytes)
             if res.status_code not in (200, 201):
                 # If bucket not found, try creating it and retry
-                self._ensure_bucket(bucket, is_public=(bucket == self.bucket_avatars))
+                self._ensure_bucket(bucket, is_public=(not is_private))
                 res = client.post(upload_url, headers=headers, content=file_bytes)
                 if res.status_code not in (200, 201):
                     raise RuntimeError(f"Supabase upload failed: {res.text}")
 
-        # Construct public or relative URL
+        # Never return a public URL for private/KYC/template documents
+        if is_private:
+            return f"supabase://{bucket}/{storage_path}", f"{bucket}/{storage_path}"
+
         public_url = f"{self.supabase_url}/storage/v1/object/public/{bucket}/{storage_path}"
         return public_url, f"{bucket}/{storage_path}"
 
@@ -112,13 +145,7 @@ class SupabaseStorageProvider(BaseStorageProvider):
             return False
         import httpx
         try:
-            clean_id = file_identifier
-            if "storage/v1/object/public/" in clean_id:
-                clean_id = clean_id.split("storage/v1/object/public/")[-1]
-
-            parts = clean_id.split("/", 1)
-            bucket = parts[0] if len(parts) > 1 else self.bucket_avatars
-            path = parts[1] if len(parts) > 1 else clean_id
+            bucket, path = self._strip_identifier(file_identifier, self.bucket_avatars)
 
             url = f"{self.supabase_url}/storage/v1/object/{bucket}/{path}"
             with httpx.Client(timeout=10.0) as client:
@@ -133,13 +160,7 @@ class SupabaseStorageProvider(BaseStorageProvider):
             return None
         import httpx
         try:
-            clean_id = file_identifier
-            if "storage/v1/object/" in clean_id:
-                clean_id = clean_id.split("storage/v1/object/")[-1].replace("public/", "").replace("authenticated/", "")
-
-            parts = clean_id.split("/", 1)
-            bucket = parts[0] if len(parts) > 1 else self.bucket_docs
-            path = parts[1] if len(parts) > 1 else clean_id
+            bucket, path = self._strip_identifier(file_identifier, self.bucket_docs)
 
             url = f"{self.supabase_url}/storage/v1/object/authenticated/{bucket}/{path}"
             with httpx.Client(timeout=30.0) as client:
@@ -163,13 +184,7 @@ class SupabaseStorageProvider(BaseStorageProvider):
             return None
         import httpx
         try:
-            clean_id = file_identifier
-            if "storage/v1/object/" in clean_id:
-                clean_id = clean_id.split("storage/v1/object/")[-1].replace("public/", "").replace("authenticated/", "")
-
-            parts = clean_id.split("/", 1)
-            bucket = parts[0] if len(parts) > 1 else self.bucket_docs
-            path = parts[1] if len(parts) > 1 else clean_id
+            bucket, path = self._strip_identifier(file_identifier, self.bucket_docs)
 
             sign_url = f"{self.supabase_url}/storage/v1/object/sign/{bucket}/{path}"
             with httpx.Client(timeout=10.0) as client:
@@ -191,13 +206,7 @@ class SupabaseStorageProvider(BaseStorageProvider):
             return False
         import httpx
         try:
-            clean_id = file_identifier
-            if "storage/v1/object/" in clean_id:
-                clean_id = clean_id.split("storage/v1/object/")[-1].replace("public/", "").replace("authenticated/", "")
-
-            parts = clean_id.split("/", 1)
-            bucket = parts[0] if len(parts) > 1 else self.bucket_docs
-            path = parts[1] if len(parts) > 1 else clean_id
+            bucket, path = self._strip_identifier(file_identifier, self.bucket_docs)
 
             url = f"{self.supabase_url}/storage/v1/object/info/{bucket}/{path}"
             with httpx.Client(timeout=5.0) as client:

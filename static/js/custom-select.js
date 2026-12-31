@@ -145,7 +145,7 @@
                 if (opt.dataset.subtitle) {
                     const optSub = document.createElement('p');
                     optSub.className = 'text-[11px] text-slate-500 mt-0.5';
-                    optSub.innerHTML = opt.dataset.subtitle;
+                    optSub.textContent = opt.dataset.subtitle;
                     infoCol.appendChild(optSub);
                 }
 
@@ -182,7 +182,7 @@
             triggerLabel.textContent = selectedOption.textContent || placeholder;
 
             if (selectedOption.dataset.subtitle) {
-                triggerSubtitle.innerHTML = selectedOption.dataset.subtitle;
+                triggerSubtitle.textContent = selectedOption.dataset.subtitle;
                 triggerSubtitle.classList.remove('hidden');
             } else {
                 triggerSubtitle.textContent = '';

@@ -1,7 +1,7 @@
 <div id="attendanceTableContainer" class="overflow-hidden"
     hx-get="/attendance"
     hx-trigger="refreshAttendanceLogs from:body"
-    hx-include="#attendanceSearch, #dateFilter, #statusFilter, #scopeFilter, #roleFilter"
+    hx-include="#attendanceSearch, #dateFilter, #monthFilter, #yearFilter, #statusFilter, #scopeFilter, #roleFilter, #departmentFilter"
     hx-target="#attendanceTableContainer"
     hx-swap="outerHTML">
     <div class="overflow-x-auto touch-scroll table-scroll-viewport">
@@ -173,7 +173,7 @@
     </div>
 
     <!-- Universal Pagination Footer Partial -->
-    {% set include_inputs = "#attendanceSearch, #dateFilter, #monthFilter, #yearFilter, #statusFilter, #scopeFilter, #roleFilter" %}
+    {% set include_inputs = "#attendanceSearch, #dateFilter, #monthFilter, #yearFilter, #statusFilter, #scopeFilter, #roleFilter, #departmentFilter" %}
     {% set target_id = "#attendanceTableContainer" %}
     {% set url_path = "/attendance" %}
     {% set entity_label = "attendance records" %}

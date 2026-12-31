@@ -144,11 +144,12 @@
     </div>
 
     <!-- Server-Side Pagination Bar -->
+    <input type="hidden" id="my-leaves-tab-input" name="tab" value="my_leaves">
     {% if my_leaves_page %}
         {% set page_data = my_leaves_page %}
         {% set target_id = "#myLeavesTableContainer" %}
         {% set url_path = "/leaves" %}
-        {% set include_inputs = "#leaves-search, #leaves-status-filter, #leaves-date-filter, #leaves-month-filter, #leaves-year-filter, input[name='tab']" %}
+        {% set include_inputs = "#leaves-search, #leaves-status-filter, #leaves-date-filter, #leaves-month-filter, #leaves-year-filter, #my-leaves-tab-input" %}
         {% set entity_label = "leave applications" %}
         {% include "partials/_pagination.html" %}
     {% endif %}

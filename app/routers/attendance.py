@@ -781,6 +781,11 @@ async def export_attendance_logs_excel(
     if effective_scope == "team" and role and role.strip() and role.strip() != "all":
         query = query.filter(Employee.role == role.strip())
 
+    if effective_scope == "team" and department_id and department_id.strip().isdigit():
+        dept_id_int = int(department_id.strip())
+        if dept_id_int > 0:
+            query = query.filter(Employee.department_id == dept_id_int)
+
     today = get_ist_today()
     if date and date.strip():
         query = query.filter(Attendance.date == date.strip())

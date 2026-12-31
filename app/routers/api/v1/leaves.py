@@ -162,9 +162,12 @@ async def api_get_my_leave_balances(
     """Retrieve annual leave quotas, used, pending, and remaining balances."""
     target_emp_id = current_user.id
     if employee_id and employee_id != current_user.id:
-        if current_user.role not in ["super_admin", "admin", "hr", "hr_admin", "manager"]:
-            raise HTTPException(status_code=403, detail="Not authorized to view other employee balances")
-        target_emp_id = employee_id
+        target_emp = db.query(Employee).filter(Employee.id == employee_id).first()
+        if not target_emp:
+            raise HTTPException(status_code=404, detail="Employee not found")
+        if not can_access_subordinate(current_user, target_emp):
+            raise HTTPException(status_code=403, detail="Not authorized to view this employee's balances")
+        target_emp_id = target_emp.id
 
     target_year = year or get_ist_today().year
     auto_lapse_pending_requests(db)
@@ -290,9 +293,19 @@ async def api_adjust_leave_balance(
     current_user: Employee = Depends(RoleChecker(["super_admin", "admin", "hr", "hr_admin"])),
 ):
     """Adjust individual employee leave quota allocation."""
-    bal = db.query(LeaveBalance).filter(LeaveBalance.id == balance_id).first()
+    bal = (
+        db.query(LeaveBalance)
+        .options(joinedload(LeaveBalance.employee), joinedload(LeaveBalance.leave_type))
+        .filter(LeaveBalance.id == balance_id)
+        .first()
+    )
     if not bal:
         raise HTTPException(status_code=404, detail="Leave balance record not found")
+    if not can_access_subordinate(current_user, bal.employee):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You are not authorized to adjust this employee's leave balance.",
+        )
 
     old_alloc = bal.total_allocated
     bal.total_allocated = max(0.0, payload.total_allocated)
@@ -629,6 +642,22 @@ async def api_get_leave_logs(
     app_records = []
     wfh_records = []
 
+    # Validate explicit employee_id access once up front
+    if employee_id and employee_id != current_user.id:
+        if current_user.role in ["employee", "intern"]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to view other employees' leave or WFH logs.",
+            )
+        target_emp = db.query(Employee).filter(Employee.id == employee_id).first()
+        if not target_emp:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Employee not found.")
+        if not can_access_subordinate(current_user, target_emp):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Not authorized to view logs for an employee outside your scope.",
+            )
+
     if include_leaves:
         app_q = db.query(LeaveApplication).options(
             joinedload(LeaveApplication.employee).joinedload(Employee.department),
@@ -696,18 +725,8 @@ async def api_get_leave_logs(
             wfh_q = wfh_q.filter(WfhRequest.employee_id == current_user.id)
         elif employee_id and employee_id != current_user.id:
             wfh_q = wfh_q.filter(WfhRequest.employee_id == employee_id)
-        elif current_user.role == "manager":
-            wfh_q = wfh_q.filter(
-                Employee.department_id == current_user.department_id,
-                Employee.role.notin_(["super_admin", "admin", "hr", "hr_admin"]),
-            )
-            if scope == "team":
-                wfh_q = wfh_q.filter(WfhRequest.employee_id != current_user.id)
-        elif current_user.role in ["hr", "hr_admin"] and getattr(current_user, "hr_zone_scope", "all_zones") == "zone_only" and current_user.zone_id:
-            wfh_q = wfh_q.filter(
-                Employee.zone_id == current_user.zone_id,
-                Employee.role.notin_(["super_admin", "admin", "hr", "hr_admin"]),
-            )
+        elif current_user.role in ["manager", "hr", "hr_admin"]:
+            wfh_q = apply_subordinate_scope_filter(wfh_q, current_user, Employee)
             if scope == "team":
                 wfh_q = wfh_q.filter(WfhRequest.employee_id != current_user.id)
         else:
@@ -875,7 +894,7 @@ async def api_apply_leave(
         raise HTTPException(status_code=404, detail="Invalid leave type")
 
     # Gender-specific eligibility check
-    if not is_leave_type_applicable(leave_type.code, current_user.gender):
+    if not is_leave_type_applicable(leave_type, current_user.gender):
         if leave_type.code == "ML":
             raise HTTPException(status_code=400, detail="Maternity leave is applicable for female employees only")
         elif leave_type.code == "PL_PAT":
@@ -883,12 +902,13 @@ async def api_apply_leave(
         else:
             raise HTTPException(status_code=400, detail=f"{leave_type.name} is not applicable for your profile")
 
+    effective_half_day = bool(payload.is_half_day and payload.start_date == payload.end_date)
     calc = calculate_working_leave_days(
         db,
         current_user,
         payload.start_date,
         payload.end_date,
-        payload.is_half_day if payload.start_date == payload.end_date else False,
+        effective_half_day,
     )
     total_days = calc["working_days"]
     if total_days <= 0:
@@ -925,8 +945,8 @@ async def api_apply_leave(
         employee_id=current_user.id,
         start_date=payload.start_date,
         end_date=payload.end_date,
-        is_half_day=payload.is_half_day,
-        half_day_session=payload.half_day_session if payload.is_half_day else None,
+        is_half_day=effective_half_day,
+        half_day_session=payload.half_day_session if effective_half_day else None,
         request_kind="leave",
     )
     if conflict_msg:
@@ -938,8 +958,8 @@ async def api_apply_leave(
         start_date=payload.start_date,
         end_date=payload.end_date,
         total_days=total_days,
-        is_half_day=payload.is_half_day,
-        half_day_session=payload.half_day_session if payload.is_half_day else None,
+        is_half_day=effective_half_day,
+        half_day_session=payload.half_day_session if effective_half_day else None,
         reason=payload.reason.strip(),
         status="pending",
     )
@@ -1164,6 +1184,32 @@ async def api_review_leave(
             detail="Not authorized to review this application under corporate hierarchy / zonal policy.",
         )
 
+    if payload.status == "approved":
+        update_vals = {
+            LeaveApplication.status: "approved",
+            LeaveApplication.reviewed_by_id: current_user.id,
+            LeaveApplication.reviewed_at: get_ist_now(),
+        }
+    elif payload.status == "rejected":
+        update_vals = {
+            LeaveApplication.status: "rejected",
+            LeaveApplication.rejection_reason: payload.rejection_reason,
+            LeaveApplication.reviewed_by_id: current_user.id,
+            LeaveApplication.reviewed_at: get_ist_now(),
+        }
+    else:
+        raise HTTPException(status_code=400, detail="Status must be 'approved' or 'rejected'")
+
+    # Atomic conditional status transition prevents double-review / double-deduction races
+    updated = (
+        db.query(LeaveApplication)
+        .filter(LeaveApplication.id == application_id, LeaveApplication.status == "pending")
+        .update(update_vals, synchronize_session=False)
+    )
+    if updated != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="This application has already been processed.")
+
     year = app.start_date.year
     balance = (
         db.query(LeaveBalance)
@@ -1176,23 +1222,15 @@ async def api_review_leave(
     )
 
     if payload.status == "approved":
-        app.status = "approved"
-        app.reviewed_by_id = current_user.id
-        app.reviewed_at = get_ist_now()
         if balance:
             balance.pending_days = max(0.0, balance.pending_days - app.total_days)
             balance.used_days += app.total_days
     elif payload.status == "rejected":
-        app.status = "rejected"
-        app.rejection_reason = payload.rejection_reason
-        app.reviewed_by_id = current_user.id
-        app.reviewed_at = get_ist_now()
         if balance:
             balance.pending_days = max(0.0, balance.pending_days - app.total_days)
-    else:
-        raise HTTPException(status_code=400, detail="Status must be 'approved' or 'rejected'")
 
     db.commit()
+    db.refresh(app)
 
     background_tasks.add_task(
         send_leave_status_email,
@@ -1228,14 +1266,15 @@ async def api_cancel_leave(
     if not app:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Leave application not found.")
 
-    is_admin_or_hr = current_user.role in ["super_admin", "admin", "hr", "hr_admin"]
-    is_manager_of_target = (
-        current_user.role == "manager"
-        and app.employee is not None
-        and app.employee_id != current_user.id
-        and can_access_subordinate(current_user, app.employee)
+    can_revoke_past = (
+        current_user.role == "super_admin"
+        or getattr(current_user, "is_super_admin", False)
+        or (
+            app.employee is not None
+            and app.employee_id != current_user.id
+            and can_access_subordinate(current_user, app.employee)
+        )
     )
-    can_revoke_past = is_admin_or_hr or is_manager_of_target
 
     if app.employee_id != current_user.id and not can_revoke_past:
         raise HTTPException(
@@ -1275,6 +1314,20 @@ async def api_cancel_leave(
                     detail=f"Cannot cancel leave for finalized payroll month {month_name}. Reopen or reset the payslip first.",
                 )
 
+    # Atomic conditional transition prevents double-cancellation / double-refund races
+    old_status = app.status
+    updated = (
+        db.query(LeaveApplication)
+        .filter(LeaveApplication.id == application_id, LeaveApplication.status == old_status)
+        .update({LeaveApplication.status: "cancelled"}, synchronize_session=False)
+    )
+    if updated != 1:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This leave application was already modified or cancelled.",
+        )
+
     year = app.start_date.year
     balance = (
         db.query(LeaveBalance)
@@ -1287,13 +1340,10 @@ async def api_cancel_leave(
     )
 
     if balance:
-        if app.status == "pending":
+        if old_status == "pending":
             balance.pending_days = max(0.0, balance.pending_days - app.total_days)
-        elif app.status == "approved":
+        elif old_status == "approved":
             balance.used_days = max(0.0, balance.used_days - app.total_days)
-
-    old_status = app.status
-    app.status = "cancelled"
 
     action_name = "LEAVE_REVOCATION_RETROSPECTIVE" if (can_revoke_past and app.start_date < today) else "LEAVE_CANCELLED"
     audit = AuditLog(
@@ -1357,15 +1407,16 @@ async def api_apply_wfh(
     if payload.start_date > payload.end_date:
         raise HTTPException(status_code=400, detail="Start date cannot be after end date")
 
-    total_days = calculate_leave_days(payload.start_date, payload.end_date, payload.is_half_day)
+    effective_wfh_half_day = bool(payload.is_half_day and payload.start_date == payload.end_date)
+    total_days = calculate_leave_days(payload.start_date, payload.end_date, effective_wfh_half_day)
 
     conflict_msg = check_request_date_conflicts(
         db=db,
         employee_id=current_user.id,
         start_date=payload.start_date,
         end_date=payload.end_date,
-        is_half_day=payload.is_half_day,
-        half_day_session=payload.half_day_session if payload.is_half_day else None,
+        is_half_day=effective_wfh_half_day,
+        half_day_session=payload.half_day_session if effective_wfh_half_day else None,
         request_kind="wfh",
     )
     if conflict_msg:
@@ -1376,8 +1427,8 @@ async def api_apply_wfh(
         start_date=payload.start_date,
         end_date=payload.end_date,
         total_days=total_days,
-        is_half_day=payload.is_half_day,
-        half_day_session=payload.half_day_session if payload.is_half_day else None,
+        is_half_day=effective_wfh_half_day,
+        half_day_session=payload.half_day_session if effective_wfh_half_day else None,
         reason=payload.reason.strip(),
         status="pending",
         is_direct_allocation=False,
@@ -1722,14 +1773,15 @@ async def api_cancel_wfh(
     if not wfh:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="WFH request not found.")
 
-    is_admin_or_hr = current_user.role in ["super_admin", "admin", "hr", "hr_admin"]
-    is_manager_of_target = (
-        current_user.role == "manager"
-        and wfh.employee is not None
-        and wfh.employee_id != current_user.id
-        and can_access_subordinate(current_user, wfh.employee)
+    can_revoke_past = (
+        current_user.role == "super_admin"
+        or getattr(current_user, "is_super_admin", False)
+        or (
+            wfh.employee is not None
+            and wfh.employee_id != current_user.id
+            and can_access_subordinate(current_user, wfh.employee)
+        )
     )
-    can_revoke_past = is_admin_or_hr or is_manager_of_target
 
     if wfh.employee_id != current_user.id and not can_revoke_past:
         raise HTTPException(

@@ -28,14 +28,13 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None):
 
 def extract_token_from_request(request: Request) -> Optional[str]:
     """
-    Extracts JWT token from Authorization Bearer header, query parameter, or fallback cookie.
+    Extracts JWT token from Authorization Bearer header or fallback HttpOnly cookie.
+    Query-parameter tokens (?token=) are intentionally disallowed to prevent token
+    leakage in server logs, browser history, and Referer headers.
     """
     auth_header = request.headers.get("Authorization")
     if auth_header and auth_header.startswith("Bearer "):
         return auth_header[7:].strip()
-    query_token = request.query_params.get("token")
-    if query_token:
-        return query_token.strip()
     return request.cookies.get(settings.COOKIE_NAME)
 
 
@@ -67,7 +66,7 @@ def get_current_user(request: Request, db: Session = Depends(get_db)):
         return None
         
     token_ver = payload.get("ver")
-    if token_ver is not None and token_ver != (user.token_version or 1):
+    if token_ver is None or token_ver != (user.token_version or 1):
         return None
 
     return user
