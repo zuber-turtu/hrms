@@ -76,11 +76,17 @@
                 hx-push-url="true"
                 class="custom-select w-full sm:w-auto">
                 <option value="all">All Actions</option>
-                <option value="PASSWORD" data-badge="Security" {% if action == 'PASSWORD' %}selected{% endif %}>Password</option>
-                <option value="ROLE" data-badge="Access" {% if action == 'ROLE' %}selected{% endif %}>Role & Permissions</option>
+                <option value="PASSWORD" data-badge="Security" {% if action == 'PASSWORD' %}selected{% endif %}>Password &amp; Security</option>
+                <option value="ROLE" data-badge="Access" {% if action == 'ROLE' %}selected{% endif %}>Role &amp; Access</option>
+                <option value="COMPANY,GEOFENCE" data-badge="Settings" {% if action == 'COMPANY,GEOFENCE' %}selected{% endif %}>Company Settings</option>
+                <option value="EMPLOYEE,TEAM" data-badge="Staff" {% if action == 'EMPLOYEE,TEAM' %}selected{% endif %}>Employees &amp; Teams</option>
+                <option value="PAYSLIP,PAYROLL" data-badge="Finance" {% if action == 'PAYSLIP,PAYROLL' %}selected{% endif %}>Payroll &amp; Payslips</option>
+                <option value="ATTENDANCE" data-badge="Override" {% if action == 'ATTENDANCE' %}selected{% endif %}>Attendance Overrides</option>
+                <option value="LEAVE" data-badge="Time Off" {% if action == 'LEAVE' %}selected{% endif %}>Leaves</option>
+                <option value="WFH" data-badge="Remote" {% if action == 'WFH' %}selected{% endif %}>WFH</option>
+                <option value="DOCUMENT" data-badge="KYC" {% if action == 'DOCUMENT' %}selected{% endif %}>Documents &amp; KYC</option>
+                <option value="LETTER" data-badge="HR" {% if action == 'LETTER' %}selected{% endif %}>HR Letters</option>
                 <option value="DELETE" data-badge="Danger" {% if action == 'DELETE' %}selected{% endif %}>Deletions</option>
-                <option value="CREATE" data-badge="New" {% if action == 'CREATE' %}selected{% endif %}>Creations</option>
-                <option value="UPDATE" data-badge="Edit" {% if action == 'UPDATE' %}selected{% endif %}>Updates</option>
             </select>
         </div>
     </div>

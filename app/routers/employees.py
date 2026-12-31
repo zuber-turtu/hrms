@@ -27,6 +27,7 @@ from app.models.audit import AuditLog
 from app.config import settings
 from app.utils.timezone import get_ist_today, get_ist_now
 from app.utils.security import get_safe_redirect
+from app.utils.flash import flash_redirect
 from app.services.storage import get_storage_provider
 from app.templates_config import templates, format_emp_code
 from app.services.excel_exporter import export_employees_excel, export_employee_sample_template
@@ -610,6 +611,15 @@ async def create_employee(
         pf_deduction=pf_deduction,
         tax_deduction=tax_deduction,
     )
+    db.add(salary)
+    db.add(AuditLog(
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        action="CREATE_EMPLOYEE",
+        entity="Employee",
+        entity_id=emp.id,
+        new_value=f"{emp.name} ({emp.email}, role={emp.role})",
+    ))
     db.commit()
 
     # Dispatch welcome credentials email
@@ -1505,11 +1515,37 @@ async def edit_employee(
         if not employee.salary_structure:
             employee.salary_structure = SalaryStructure(employee_id=employee.id)
             db.add(employee.salary_structure)
+        old_salary = {
+            "base": employee.salary_structure.base_salary or 0.0,
+            "hra": employee.salary_structure.hra or 0.0,
+            "allowances": employee.salary_structure.custom_allowances or 0.0,
+            "pf": employee.salary_structure.pf_deduction or 0.0,
+            "tax": employee.salary_structure.tax_deduction or 0.0,
+        }
+        new_salary = {
+            "base": base_salary or 0.0,
+            "hra": hra or 0.0,
+            "allowances": custom_allowances or 0.0,
+            "pf": pf_deduction or 0.0,
+            "tax": tax_deduction or 0.0,
+        }
         employee.salary_structure.base_salary = base_salary
         employee.salary_structure.hra = hra
         employee.salary_structure.custom_allowances = custom_allowances
         employee.salary_structure.pf_deduction = pf_deduction
         employee.salary_structure.tax_deduction = tax_deduction
+        sal_old_parts = [f"{k}={old_salary[k]}" for k in old_salary if old_salary[k] != new_salary[k]]
+        sal_new_parts = [f"{k}={new_salary[k]}" for k in new_salary if old_salary[k] != new_salary[k]]
+        if sal_new_parts:
+            db.add(AuditLog(
+                actor_id=current_user.id,
+                actor_email=current_user.email,
+                action="UPDATE_EMPLOYEE_FINANCIALS",
+                entity="SalaryStructure",
+                entity_id=emp_id,
+                old_value=f"{employee.name}: " + ", ".join(sal_old_parts),
+                new_value=f"{employee.name}: " + ", ".join(sal_new_parts),
+            ))
         
         # Audit if role changed
         if role and old_role != role:
@@ -1595,9 +1631,43 @@ async def edit_employee(
     if not employee.bank_account:
         employee.bank_account = EmployeeBankAccount(employee_id=employee.id)
         db.add(employee.bank_account)
+    def _mask_acct(val):
+        s = (val or "").strip()
+        return f"****{s[-4:]}" if len(s) >= 4 else ("set" if s else "None")
+    old_bank = {
+        "bank_name": (employee.bank_account.bank_name or "").strip(),
+        "account_number": (employee.bank_account.account_number or "").strip(),
+        "ifsc_code": (employee.bank_account.ifsc_code or "").strip(),
+    }
+    new_bank = {
+        "bank_name": (bank_name or "").strip(),
+        "account_number": (account_number or "").strip(),
+        "ifsc_code": (ifsc_code or "").strip(),
+    }
     employee.bank_account.bank_name = bank_name
     employee.bank_account.account_number = account_number
     employee.bank_account.ifsc_code = ifsc_code
+    bank_old_parts = []
+    bank_new_parts = []
+    if old_bank["bank_name"] != new_bank["bank_name"]:
+        bank_old_parts.append(f"bank={old_bank['bank_name'] or 'None'}")
+        bank_new_parts.append(f"bank={new_bank['bank_name'] or 'None'}")
+    if old_bank["account_number"] != new_bank["account_number"]:
+        bank_old_parts.append(f"acct={_mask_acct(old_bank['account_number'])}")
+        bank_new_parts.append(f"acct={_mask_acct(new_bank['account_number'])}")
+    if old_bank["ifsc_code"] != new_bank["ifsc_code"]:
+        bank_old_parts.append(f"ifsc={old_bank['ifsc_code'] or 'None'}")
+        bank_new_parts.append(f"ifsc={new_bank['ifsc_code'] or 'None'}")
+    if bank_new_parts:
+        db.add(AuditLog(
+            actor_id=current_user.id,
+            actor_email=current_user.email,
+            action="UPDATE_EMPLOYEE_FINANCIALS",
+            entity="EmployeeBankAccount",
+            entity_id=emp_id,
+            old_value=f"{employee.name}: " + ", ".join(bank_old_parts),
+            new_value=f"{employee.name}: " + ", ".join(bank_new_parts),
+        ))
 
     # Emergency Contact Update
     if not employee.emergency_contacts:

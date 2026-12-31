@@ -191,18 +191,6 @@ async def api_check_in(
         db.add(log)
         db.commit()
         db.refresh(log)
-
-        # Audit Log Entry
-        loc_str = f" at {geo_res.location_name}" if geo_res.location_name else ""
-        audit = AuditLog(
-            actor_id=current_user.id,
-            actor_email=current_user.email,
-            action="ATTENDANCE_CHECK_IN",
-            entity="Attendance",
-            entity_id=log.id,
-            new_value=f"Check-In via API at {now_time.strftime('%I:%M %p')}{loc_str} ({mode.upper()})",
-        )
-        db.add(audit)
         db.commit()
         notify_leave_work_conflict_on_checkin(db, current_user, today)
         from app.services.payroll_calculator import refresh_draft_payslip_for_employee
@@ -257,21 +245,6 @@ async def api_check_out(
         log.check_out_location_name = geo_res.location_name
         db.commit()
 
-        # Audit Log Entry
-        loc_str = f" at {geo_res.location_name}" if geo_res.location_name else ""
-        diff_mins = int((now_time - log.check_in).total_seconds() // 60) if log.check_in else 0
-        hrs = diff_mins // 60
-        mins = diff_mins % 60
-        audit = AuditLog(
-            actor_id=current_user.id,
-            actor_email=current_user.email,
-            action="ATTENDANCE_CHECK_OUT",
-            entity="Attendance",
-            entity_id=log.id,
-            old_value=f"Check-In: {log.check_in.strftime('%I:%M %p') if log.check_in else 'N/A'}",
-            new_value=f"Check-Out via API at {now_time.strftime('%I:%M %p')}{loc_str} (Duration: {hrs}h {mins}m)",
-        )
-        db.add(audit)
         db.commit()
         notify_leave_work_conflict_on_checkin(db, current_user, today)
         from app.services.payroll_calculator import refresh_draft_payslip_for_employee

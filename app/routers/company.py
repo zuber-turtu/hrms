@@ -133,6 +133,18 @@ async def update_company_profile(
 
     msg = "Company settings updated successfully"
 
+    tracked_fields = (
+        "name", "tagline", "website", "email", "phone", "address",
+        "employee_id_prefix", "employee_id_separator", "employee_id_include_year",
+        "employee_id_include_dept", "employee_id_padding",
+        "working_days_per_month", "week_off_days", "standard_hours_per_day",
+        "half_day_threshold_hours", "lunch_break_hours", "lunch_start_time", "lunch_end_time",
+        "currency_symbol", "currency_code", "cin", "gstin", "pan",
+        "office_latitude", "office_longitude", "geofence_radius_meters",
+        "geofence_enabled", "geofence_strict_mode",
+    )
+    before_settings = {f: getattr(company, f, None) for f in tracked_fields}
+
     form_data = await request.form()
 
     if section == "branding" or section is None:
@@ -269,12 +281,32 @@ async def update_company_profile(
         if section == "geofence":
             msg = "Office geofencing & perimeter settings updated successfully"
 
+    old_changes = []
+    new_changes = []
+    for f in tracked_fields:
+        b_val = before_settings[f]
+        a_val = getattr(company, f, None)
+        if b_val != a_val:
+            old_changes.append(f"{f}={b_val}")
+            new_changes.append(f"{f}={a_val}")
+    if new_changes:
+        db.add(AuditLog(
+            actor_id=current_user.id,
+            actor_email=current_user.email,
+            action="UPDATE_COMPANY_SETTINGS",
+            entity="Company",
+            entity_id=company.id or 1,
+            old_value="; ".join(old_changes),
+            new_value=f"[{section or 'all'}] " + "; ".join(new_changes),
+        ))
+
     db.commit()
     if section == "schedule" or week_off_days is not None:
         from app.services.payroll_calculator import refresh_draft_payslips_for_date_range
         from app.utils.timezone import get_ist_today
         cur_today = get_ist_today()
         refresh_draft_payslips_for_date_range(db, cur_today.replace(day=1), cur_today)
+    tab_redirect = section if section else "branding"
     return RedirectResponse(url=f"/company/profile?tab={tab_redirect}&success={quote_plus(msg)}", status_code=302)
 
 

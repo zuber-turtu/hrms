@@ -49,9 +49,13 @@ async def view_audit_logs(
     if date and date.strip():
         query = query.filter(func.date(AuditLog.timestamp) == date.strip())
 
-    # Action type filter
+    # Action type filter (supports comma-separated groups, e.g. PAYSLIP,PAYROLL)
     if action and action.strip() and action.lower() != "all":
-        query = query.filter(AuditLog.action.contains(action.strip().upper()))
+        tokens = [t.strip().upper() for t in action.split(",") if t.strip()]
+        if len(tokens) == 1:
+            query = query.filter(AuditLog.action.contains(tokens[0]))
+        elif tokens:
+            query = query.filter(or_(*[AuditLog.action.contains(t) for t in tokens]))
 
     query = query.order_by(AuditLog.timestamp.desc())
 
@@ -99,7 +103,11 @@ async def export_audit_logs_spreadsheet(
         query = query.filter(func.date(AuditLog.timestamp) == date.strip())
 
     if action and action.strip() and action.lower() != "all":
-        query = query.filter(AuditLog.action.contains(action.strip().upper()))
+        tokens = [t.strip().upper() for t in action.split(",") if t.strip()]
+        if len(tokens) == 1:
+            query = query.filter(AuditLog.action.contains(tokens[0]))
+        elif tokens:
+            query = query.filter(or_(*[AuditLog.action.contains(t) for t in tokens]))
 
     logs = query.order_by(AuditLog.timestamp.desc()).all()
     company = db.query(Company).first()

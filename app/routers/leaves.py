@@ -2142,7 +2142,7 @@ async def bulk_grant_leave(
                 leave_type_name=leave_type.name,
                 start_date=str(s_date),
                 end_date=str(e_date),
-                total_days=total_days,
+                total_days=emp_days,
                 status="approved",
                 reason=reason.strip(),
                 reviewer_remarks=f"Granted by {current_user.name}",

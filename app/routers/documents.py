@@ -228,7 +228,16 @@ async def delete_document_type(
     if not doc_type:
         raise HTTPException(status_code=404, detail="Document field not found")
 
+    doc_type_title = doc_type.title
     db.delete(doc_type)
+    db.add(AuditLog(
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        action="DELETE_DOCUMENT_TYPE",
+        entity="DocumentType",
+        entity_id=type_id,
+        old_value=doc_type_title,
+    ))
     db.commit()
     return flash_redirect(url="/documents/types", message="Document field removed", category="success")
 
@@ -667,7 +676,17 @@ async def delete_document(
         {LetterDraft.issued_document_id: None}, synchronize_session=False
     )
 
+    doc_label = document.document_type.title if document.document_type else (document.custom_title or document.file_name)
+    emp_name = document.employee.name if document.employee else f"Employee #{emp_id}"
     db.delete(document)
+    db.add(AuditLog(
+        actor_id=current_user.id,
+        actor_email=current_user.email,
+        action="DELETE_DOCUMENT",
+        entity="EmployeeDocument",
+        entity_id=doc_id,
+        old_value=f"{emp_name}: {doc_label} ({document.file_name})",
+    ))
     db.commit()
 
     if is_self and current_user.role not in ["super_admin", "admin", "hr", "hr_admin"]:
