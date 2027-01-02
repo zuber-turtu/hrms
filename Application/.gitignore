@@ -1,0 +1,22 @@
+node_modules/
+.expo/
+dist/
+web-build/
+npm-debug.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+*.orig.*
+.env*.local
+
+# Secrets & local env
+.env
+google-services.json
+
+# Backup & native build files
+*.bak
+android/
+ios/
+
